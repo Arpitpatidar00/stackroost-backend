@@ -4,6 +4,8 @@ export interface Email {
   to: string;
   subject: string;
   text: string;
+  /** Provider-side dedupe key (the outbox job id): a retried send is not a second email. */
+  idempotencyKey?: string;
 }
 
 /** Port for transactional email. Only the outbox worker calls it (after commit). */

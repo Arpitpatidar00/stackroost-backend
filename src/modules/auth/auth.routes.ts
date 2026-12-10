@@ -3,7 +3,12 @@ import { publicRoute } from '@/middleware/auth';
 import type { RateLimits } from '@/middleware/rateLimits';
 import { validate } from '@/shared/http/validate';
 import type { AuthController } from './auth.controller';
-import { googleCallbackSchema, startGoogleSchema } from './auth.validation';
+import {
+  emailSignInCompleteSchema,
+  emailSignInSchema,
+  googleCallbackSchema,
+  startGoogleSchema,
+} from './auth.validation';
 
 export function authRoutes(
   ctrl: AuthController,
@@ -24,6 +29,20 @@ export function authRoutes(
     limits.auth,
     validate(googleCallbackSchema),
     ctrl.googleCallback,
+  );
+  r.post(
+    '/email',
+    publicRoute('sign-in by emailed link; throttled per IP and per address'),
+    limits.auth,
+    validate(emailSignInSchema),
+    ctrl.requestEmailLink,
+  );
+  r.post(
+    '/email/complete',
+    publicRoute('the website posts the one-time token from the link'),
+    limits.auth,
+    validate(emailSignInCompleteSchema),
+    ctrl.completeEmailLink,
   );
   r.get('/me', session, ctrl.me);
   r.post('/logout', session, ctrl.logout);

@@ -1,4 +1,5 @@
 import type {
+  BilledTransaction,
   BillingEvent,
   BillingGateway,
   CatalogGateway,
@@ -12,6 +13,8 @@ import type {
  */
 export class FakeGateway implements BillingGateway, CatalogGateway {
   calls: { op: string; args: unknown[] }[] = [];
+  /** Invoices Paddle holds, any customer; tests push into it. */
+  transactions: BilledTransaction[] = [];
   /** Make the next call to `op` throw (simulates a Paddle outage). */
   failNext = new Set<string>();
   private seq = 0;
@@ -40,6 +43,19 @@ export class FakeGateway implements BillingGateway, CatalogGateway {
   async createPortalUrl(customerId: string, subscriptionIds: string[]) {
     await this.record('portal', customerId, subscriptionIds);
     return `https://portal.example/${customerId}`;
+  }
+
+  async listBilledTransactions(customerIds: string[], limit: number, ids?: string[]) {
+    await this.record('listBilledTransactions', customerIds, limit, ids);
+    return this.transactions
+      .filter((t) => customerIds.includes(t.customerId) && (!ids || ids.includes(t.id)))
+      .sort((a, b) => b.billedAt.getTime() - a.billedAt.getTime())
+      .slice(0, limit);
+  }
+
+  async invoicePdfUrl(transactionId: string) {
+    await this.record('invoicePdfUrl', transactionId);
+    return `https://invoices.example/${transactionId}.pdf`;
   }
 
   async ensureCustomer(email: string, name: string | null) {

@@ -2,6 +2,9 @@ import type { Account, Role } from '@/generated/prisma/client';
 import type { DbClient } from '@/db/prisma';
 import { skipTake, type Page, type PageRequest } from '@/shared/http/pagination';
 
+/** Unique, undeliverable placeholder (RFC 2606 `.invalid`) for a deleted account's email. */
+export const anonymizedEmail = (accountId: string) => `deleted+${accountId}@deleted.invalid`;
+
 export interface GoogleIdentityUpsert {
   googleSub: string;
   email: string;
@@ -21,8 +24,12 @@ export interface AccountsRepository {
    * purchase with the same verified email, else create.
    */
   upsertGoogleIdentity(input: GoogleIdentityUpsert): Promise<Account>;
+  /** Sign-in by an emailed link (the address is proven): find or create, record the login. */
+  signInByEmail(input: { email: string; promoteToAdmin: boolean; now: Date }): Promise<Account>;
   list(filter: { search?: string; role?: Role }, page: PageRequest): Promise<Page<Account>>;
   setRole(id: string, role: Role): Promise<Account>;
+  /** Account deletion: drop personal data, keep the row (billing history points at it). */
+  anonymize(id: string, now: Date): Promise<Account>;
 }
 
 export class PrismaAccountsRepository implements AccountsRepository {
@@ -62,6 +69,23 @@ export class PrismaAccountsRepository implements AccountsRepository {
     });
   }
 
+  signInByEmail({
+    email,
+    promoteToAdmin,
+    now,
+  }: {
+    email: string;
+    promoteToAdmin: boolean;
+    now: Date;
+  }) {
+    const login = { lastLoginAt: now, ...(promoteToAdmin && { role: 'admin' as const }) };
+    return this.db.account.upsert({
+      where: { email },
+      create: { email, ...login },
+      update: login,
+    });
+  }
+
   async list(filter: { search?: string; role?: Role }, page: PageRequest) {
     const where = {
       ...(filter.role && { role: filter.role }),
@@ -81,5 +105,18 @@ export class PrismaAccountsRepository implements AccountsRepository {
 
   setRole(id: string, role: Role) {
     return this.db.account.update({ where: { id }, data: { role } });
+  }
+
+  anonymize(id: string, now: Date) {
+    return this.db.account.update({
+      where: { id },
+      data: {
+        email: anonymizedEmail(id),
+        googleSub: null,
+        name: null,
+        role: 'user',
+        deletedAt: now,
+      },
+    });
   }
 }

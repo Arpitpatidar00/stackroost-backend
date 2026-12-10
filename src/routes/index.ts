@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { Container } from '@/container';
 import { accountRoutes } from '@/modules/account/account.routes';
+import { appVersionRoutes } from '@/modules/appVersion/appVersion.routes';
 import { adminRoutes } from '@/modules/admin/admin.routes';
 import { authRoutes } from '@/modules/auth/auth.routes';
 import { billingRoutes } from '@/modules/billing/billing.routes';
@@ -23,5 +24,6 @@ export function websiteRoutes(c: Container): Router {
 export function appRoutes(c: Container): Router {
   const r = Router();
   r.use('/licenses', licensesRoutes(c.controllers.licenses, c.limits));
+  r.use('/app', appVersionRoutes(c.controllers.appVersion));
   return r;
 }

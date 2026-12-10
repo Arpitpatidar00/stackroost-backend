@@ -52,6 +52,11 @@ within seconds (webhook), and the license key arrives by email.
 - `scheduledChange.action === 'cancel'` → "Your plan ends on …".
 - `pendingPlanChange` → "Switching to Basic on …" + **Keep my plan** (`DELETE /v1/billing/subscription/change`).
 - Devices: **Remove** → `DELETE /v1/account/devices/:id`. **Replace key** → `POST /v1/account/license/rotate` (show `licenseKey` once).
+- Billing: `GET /v1/billing/invoices` →
+  `{ invoices: [{ id, billedAt, description, amount, currency, status: 'paid'|'due'|'past_due' }], card: { brand, last4 } | null }`
+  (the 12 most recent, live from Paddle; `amount` in minor units as a string). **PDF** →
+  `GET /v1/billing/invoices/:transactionId/pdf` → `{ url }` (short-lived; 404 unless the invoice is the
+  account's own). Older invoices and **Update card** are in the portal.
 
 ### 5. Change plan (Pro ↔ Max …)
 
@@ -80,7 +85,14 @@ Errors: `PLAN_CHANGE_INVALID` (payment failing, cancellation scheduled, same pla
 5. **Sign out**: `POST /v1/licenses/deactivate { licenseKey, deviceId }`.
 6. Declare the API host in the app's `core::net::declared_destinations()` (Settings → Privacy).
 
-Errors: `LICENSE_INVALID`, `LICENSE_REVOKED`, `DEVICE_LIMIT_REACHED` (409 → account page), `RATE_LIMITED`.
+7. **Forced updates**: at launch and every 6 h, `GET /v1/app/version-policy?platform=macos&version=<semver>`
+   → `{ minimumVersion, latestVersion, message, updateRequired }` (public, cached 5 min). Cache the
+   answer: offline, the last known minimum still applies. `updateRequired` → block the app with
+   "Update required" (in-app signed update, or download from the website). No policy → nothing required.
+
+Errors: `LICENSE_INVALID`, `LICENSE_REVOKED`, `DEVICE_LIMIT_REACHED` (409 → account page),
+`UPDATE_REQUIRED` (426: activate/refresh from a build below the minimum; `details.minimumVersion`;
+keep the activation and show the update screen), `RATE_LIMITED`.
 
 ## Admin panel (later — the API is ready)
 
@@ -95,6 +107,11 @@ Sign in with Google as an `ADMIN_EMAILS` account. Admin calls need a sign-in you
 - **Subscriptions** — search/filter, detail, cancel / pause (`immediately` | `next_billing_period`), resume.
 - **Accounts** — search, detail (plan, license, devices), set role, revoke/restore license, sign out everywhere.
 - **Audit log** — every admin action, filterable by actor/target.
+- **App updates** — `GET /v1/admin/app-versions/macos`; `PUT` the same path with
+  `{ minimumVersion, latestVersion?, message? }` (semver; `latestVersion` ≥ `minimumVersion`).
+  Raising `minimumVersion` forces every older build to update: the app blocks itself within ~6 h
+  (at once on next launch) and the licence API answers `426 UPDATE_REQUIRED` to old builds.
+  Publish the new release (signed updater feed) **before** raising the minimum.
 
 ## Paddle dashboard setup (sandbox first)
 

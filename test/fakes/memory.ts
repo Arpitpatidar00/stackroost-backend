@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { anonymizedEmail } from '@/modules/accounts/accounts.repository';
 import type { Repositories, UnitOfWork } from '@/db/unitOfWork';
 import type {
   Account,
   Activation,
+  AppVersionPolicy,
   AuditLog,
   Coupon,
   Customer,
@@ -10,6 +12,7 @@ import type {
   OutboxJob,
   Plan,
   PlanPrice,
+  EmailSignInToken,
   Session,
   Subscription,
 } from '@/generated/prisma/client';
@@ -20,6 +23,7 @@ import type { PageRequest } from '@/shared/http/pagination';
 interface State {
   accounts: Map<string, Account>;
   sessions: Map<string, Session>;
+  emailTokens: Map<string, EmailSignInToken>;
   plans: Map<string, Plan>;
   prices: Map<string, PlanPrice>;
   coupons: Map<string, Coupon>;
@@ -28,6 +32,7 @@ interface State {
   webhookEvents: Set<string>;
   licenses: Map<string, License>;
   activations: Map<string, Activation>;
+  appVersions: Map<string, AppVersionPolicy>;
   outbox: Map<string, OutboxJob>;
   audit: AuditLog[];
 }
@@ -35,6 +40,7 @@ interface State {
 const emptyState = (): State => ({
   accounts: new Map(),
   sessions: new Map(),
+  emailTokens: new Map(),
   plans: new Map(),
   prices: new Map(),
   coupons: new Map(),
@@ -43,6 +49,7 @@ const emptyState = (): State => ({
   webhookEvents: new Set(),
   licenses: new Map(),
   activations: new Map(),
+  appVersions: new Map(),
   outbox: new Map(),
   audit: [],
 });
@@ -93,6 +100,7 @@ function repositories(s: () => State, now: () => Date): Repositories {
           name: null,
           role: 'user',
           lastLoginAt: null,
+          deletedAt: null,
           createdAt: now(),
           updatedAt: now(),
         };
@@ -110,6 +118,23 @@ function repositories(s: () => State, now: () => Date): Repositories {
           name,
           role: promoteToAdmin ? 'admin' : (existing?.role ?? 'user'),
           lastLoginAt: at,
+          deletedAt: existing?.deletedAt ?? null,
+          createdAt: existing?.createdAt ?? at,
+          updatedAt: at,
+        };
+        s().accounts.set(a.id, a);
+        return a;
+      },
+      async signInByEmail({ email, promoteToAdmin, now: at }) {
+        const existing = values(s().accounts).find((a) => a.email === email);
+        const a: Account = {
+          id: existing?.id ?? id(),
+          email,
+          googleSub: existing?.googleSub ?? null,
+          name: existing?.name ?? null,
+          role: promoteToAdmin ? 'admin' : (existing?.role ?? 'user'),
+          lastLoginAt: at,
+          deletedAt: existing?.deletedAt ?? null,
           createdAt: existing?.createdAt ?? at,
           updatedAt: at,
         };
@@ -130,6 +155,19 @@ function repositories(s: () => State, now: () => Date): Repositories {
       },
       async setRole(aid, role) {
         const a = { ...s().accounts.get(aid)!, role };
+        s().accounts.set(aid, a);
+        return a;
+      },
+      async anonymize(aid, at) {
+        const a: Account = {
+          ...s().accounts.get(aid)!,
+          email: anonymizedEmail(aid),
+          googleSub: null,
+          name: null,
+          role: 'user',
+          deletedAt: at,
+          updatedAt: at,
+        };
         s().accounts.set(aid, a);
         return a;
       },
@@ -173,7 +211,36 @@ function repositories(s: () => State, now: () => Date): Repositories {
           .filter((x) => x.expiresAt <= at || x.lastUsedAt <= idleCutoff)
           .map((x) => x.id);
         for (const sid of ids) s().sessions.delete(sid);
-        return ids.length;
+        const links = values(s().emailTokens).filter((t) => t.expiresAt <= at);
+        for (const t of links) s().emailTokens.delete(t.id);
+        return ids.length + links.length;
+      },
+      async createEmailToken({ tokenHash, email, returnTo, expiresAt, now: at }) {
+        unique(values(s().emailTokens).some((t) => t.tokenHash === tokenHash));
+        const t: EmailSignInToken = {
+          id: id(),
+          tokenHash,
+          email,
+          returnTo,
+          expiresAt,
+          usedAt: null,
+          createdAt: at,
+        };
+        s().emailTokens.set(t.id, t);
+        return t;
+      },
+      async countEmailTokensSince(email, since) {
+        return values(s().emailTokens).filter((t) => t.email === email && t.createdAt >= since)
+          .length;
+      },
+      async consumeEmailToken(tokenHash, at) {
+        const t = values(s().emailTokens).find(
+          (x) => x.tokenHash === tokenHash && x.usedAt === null && x.expiresAt > at,
+        );
+        if (!t) return null;
+        const used = { ...t, usedAt: at };
+        s().emailTokens.set(t.id, used);
+        return used;
       },
     },
     audit: {
@@ -306,6 +373,11 @@ function repositories(s: () => State, now: () => Date): Repositories {
       },
       listByAccount: async (accountId) =>
         values(s().customers).filter((c) => c.accountId === accountId),
+      async clearEmailForAccount(accountId) {
+        const owned = values(s().customers).filter((c) => c.accountId === accountId);
+        for (const c of owned) s().customers.set(c.id, { ...c, email: null, updatedAt: now() });
+        return owned.length;
+      },
     },
     subscriptions: {
       async upsertIfNewer(data) {
@@ -451,6 +523,19 @@ function repositories(s: () => State, now: () => Date): Repositories {
           (x) => x.licenseId === licenseId && x.deviceId === deviceId,
         );
         return a ? s().activations.delete(a.id) : false;
+      },
+    },
+    appVersions: {
+      find: async (platform) => s().appVersions.get(platform) ?? null,
+      async upsert(input) {
+        const prev = s().appVersions.get(input.platform);
+        const p: AppVersionPolicy = {
+          ...input,
+          createdAt: prev?.createdAt ?? now(),
+          updatedAt: now(),
+        };
+        s().appVersions.set(p.platform, p);
+        return p;
       },
     },
     outbox: {

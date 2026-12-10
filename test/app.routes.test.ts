@@ -43,6 +43,8 @@ describe('public pricing', () => {
     const res = await request(h.app).get('/v1/plans').expect(200);
     expect(res.body.data.plans.map((p: { key: string }) => p.key)).toEqual(['basic', 'pro', 'max']);
     expect(res.body.data.checkout).toEqual({ environment: 'sandbox', clientToken: 'test_client' });
+    // "Each licence covers N Macs" on the pricing page.
+    expect(res.body.data.license).toEqual({ maxDevices: 2 });
   });
 });
 
@@ -75,6 +77,69 @@ describe('Google sign-in over HTTP', () => {
       .query({ error: 'access_denied' })
       .expect(302);
     expect(res.headers.location).toBe(`${WEBSITE}/login?error=cancelled`);
+  });
+});
+
+describe('email sign-in over HTTP', () => {
+  it('sends a link without revealing whether the account exists, then the link signs in', async () => {
+    await h.uow.repos.accounts.upsertByEmail('known@example.com');
+    for (const email of ['known@example.com', 'Unknown@Example.com']) {
+      const res = await request(h.app)
+        .post('/v1/auth/email')
+        .set('Origin', WEBSITE)
+        .send({ email, returnTo: '/account' });
+      expect(res.status).toBe(204);
+    }
+    const mails = h.uow.outboxOf('email.sign_in_link');
+    expect(mails.map((m) => m.email)).toEqual(['known@example.com', 'unknown@example.com']);
+
+    const token = new URL(mails[1]!.link).hash.replace('#token=', '');
+    const done = await request(h.app)
+      .post('/v1/auth/email/complete')
+      .set('Origin', WEBSITE)
+      .send({ token })
+      .expect(200);
+    expect(done.body.data).toEqual({ returnTo: '/account' });
+    const cookie = (done.headers['set-cookie'] as unknown as string[])[0]!;
+    expect(cookie).toMatch(/HttpOnly/i);
+    const me = await request(h.app)
+      .get('/v1/auth/me')
+      .set('Cookie', cookie.split(';')[0]!)
+      .expect(200);
+    expect(me.body.data.account.email).toBe('unknown@example.com');
+
+    await request(h.app)
+      .post('/v1/auth/email/complete')
+      .set('Origin', WEBSITE)
+      .send({ token })
+      .expect(401);
+  });
+
+  it('rejects other sites, bad input and over-asking', async () => {
+    await request(h.app)
+      .post('/v1/auth/email')
+      .set('Origin', 'https://evil.example')
+      .send({ email: 'a@example.com' })
+      .expect(403);
+    const bad = await request(h.app)
+      .post('/v1/auth/email')
+      .set('Origin', WEBSITE)
+      .send({ email: 'not-an-email' })
+      .expect(400);
+    expect(bad.body.error.details[0]).toMatchObject({ path: 'email' });
+    for (let i = 0; i < 5; i++) {
+      await request(h.app)
+        .post('/v1/auth/email')
+        .set('Origin', WEBSITE)
+        .send({ email: 'a@example.com' })
+        .expect(204);
+    }
+    const limited = await request(h.app)
+      .post('/v1/auth/email')
+      .set('Origin', WEBSITE)
+      .send({ email: 'a@example.com' })
+      .expect(429);
+    expect(limited.body.error.code).toBe('RATE_LIMITED');
   });
 });
 
@@ -177,6 +242,62 @@ describe('the end-to-end subscriber flow', () => {
   });
 });
 
+describe('invoices', () => {
+  const invoice = (id: string, customerId: string) => ({
+    id,
+    customerId,
+    status: 'paid' as const,
+    billedAt: new Date('2026-11-01T00:00:00Z'),
+    amount: '1900',
+    currency: 'USD',
+    priceId: PRICES.maxMonthly,
+    card: { brand: 'visa', last4: '4242' },
+  });
+
+  it('needs sign-in', async () => {
+    await request(h.app).get('/v1/billing/invoices').expect(401);
+    await request(h.app).get('/v1/billing/invoices/txn_01abcdefghij/pdf').expect(401);
+  });
+
+  it("lists the subscriber's invoices and links only their own PDFs", async () => {
+    const { cookie, account } = await h.signIn('buyer@example.com');
+    await h.subscribe(account.id);
+    h.gateway.transactions.push(
+      invoice('txn_01mine000000', 'ctm_1'),
+      invoice('txn_01theirs0000', 'ctm_9'),
+    );
+    const list = await request(h.app).get('/v1/billing/invoices').set('Cookie', cookie).expect(200);
+    expect(list.headers['cache-control']).toContain('no-store');
+    expect(list.body.data).toEqual({
+      invoices: [
+        {
+          id: 'txn_01mine000000',
+          billedAt: '2026-11-01T00:00:00.000Z',
+          description: 'Stackroost MAX · monthly',
+          amount: '1900',
+          currency: 'USD',
+          status: 'paid',
+        },
+      ],
+      card: { brand: 'visa', last4: '4242' },
+    });
+    const pdf = await request(h.app)
+      .get('/v1/billing/invoices/txn_01mine000000/pdf')
+      .set('Cookie', cookie)
+      .expect(200);
+    expect(pdf.body.data.url).toBe('https://invoices.example/txn_01mine000000.pdf');
+    await request(h.app)
+      .get('/v1/billing/invoices/txn_01theirs0000/pdf')
+      .set('Cookie', cookie)
+      .expect(404);
+    const bad = await request(h.app)
+      .get('/v1/billing/invoices/not-a-txn/pdf')
+      .set('Cookie', cookie)
+      .expect(400);
+    expect(bad.body.error.details[0]).toMatchObject({ path: 'transactionId' });
+  });
+});
+
 describe('admin API', () => {
   it('requires the admin role (401 signed out, 403 for users)', async () => {
     await request(h.app).get('/v1/admin/stats').expect(401);
@@ -202,7 +323,8 @@ describe('admin API', () => {
         description: 'BF',
         type: 'percentage',
         amount: 40,
-        expiresAt: '2026-12-01T00:00:00Z',
+        // Relative to the wall clock: the validator compares against new Date().
+        expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
       })
       .expect(201);
     expect(created.body.data).toMatchObject({ code: 'BLACKFRIDAY', type: 'percentage' });
@@ -309,5 +431,87 @@ describe('paddle webhook', () => {
 
     const local = createHarness({ webhookIps: allowOnly('127.0.0.1') });
     await request(local.app).post('/v1/webhooks/paddle').set(signed).send(body).expect(200);
+  });
+});
+
+describe('forced updates', () => {
+  const put = (cookie: string, body: object) =>
+    request(h.app).put('/v1/admin/app-versions/macos').set(fromSite(cookie)).send(body);
+
+  it('the app reads the policy without cookies; cached briefly', async () => {
+    const empty = await request(h.app)
+      .get('/v1/app/version-policy')
+      .query({ version: '1.0.0' })
+      .expect(200);
+    expect(empty.body.data).toEqual({
+      minimumVersion: null,
+      latestVersion: null,
+      message: null,
+      updateRequired: false,
+    });
+    expect(empty.headers['cache-control']).toBe('public, max-age=300');
+
+    const { cookie } = await h.signIn(ADMIN_EMAIL);
+    await put(cookie, { minimumVersion: '1.4.0', latestVersion: '1.5.0' }).expect(200);
+    const old = await request(h.app)
+      .get('/v1/app/version-policy')
+      .query({ platform: 'macos', version: '1.3.2' })
+      .expect(200);
+    expect(old.body.data).toMatchObject({
+      minimumVersion: '1.4.0',
+      latestVersion: '1.5.0',
+      updateRequired: true,
+    });
+  });
+
+  it('rejects a malformed version or platform', async () => {
+    await request(h.app).get('/v1/app/version-policy').query({ version: 'v1' }).expect(400);
+    await request(h.app).get('/v1/app/version-policy').query({ platform: 'windows' }).expect(400);
+  });
+
+  it('only admins set the policy; input is strict', async () => {
+    await request(h.app)
+      .put('/v1/admin/app-versions/macos')
+      .set('Origin', WEBSITE)
+      .send({ minimumVersion: '1.0.0' })
+      .expect(401);
+    const user = await h.signIn('someone@example.com');
+    await put(user.cookie, { minimumVersion: '1.0.0' }).expect(403);
+
+    const { cookie } = await h.signIn(ADMIN_EMAIL);
+    await put(cookie, { minimumVersion: '1.0' }).expect(400);
+    await put(cookie, { minimumVersion: '1.0.0', force: true }).expect(400);
+    await put(cookie, { minimumVersion: '2.0.0', latestVersion: '1.0.0' }).expect(409);
+    const saved = await put(cookie, { minimumVersion: '1.2.0', message: 'Security fix' }).expect(
+      200,
+    );
+    expect(saved.body.data).toMatchObject({
+      platform: 'macos',
+      minimumVersion: '1.2.0',
+      message: 'Security fix',
+    });
+    const read = await request(h.app)
+      .get('/v1/admin/app-versions/macos')
+      .set('Cookie', cookie)
+      .expect(200);
+    expect(read.body.data).toMatchObject({ minimumVersion: '1.2.0' });
+  });
+
+  it('licence refresh from an old build answers 426 UPDATE_REQUIRED', async () => {
+    const { cookie } = await h.signIn(ADMIN_EMAIL);
+    await put(cookie, { minimumVersion: '9.0.0' }).expect(200);
+    const res = await request(h.app)
+      .post('/v1/licenses/activate')
+      .send({
+        licenseKey: 'SR-AAAAA-BBBBB-CCCCC-DDDDD-EEEEE',
+        deviceId: 'device-0000000000000001',
+        deviceName: 'Mac',
+        appVersion: '1.0.0',
+      })
+      .expect(426);
+    expect(res.body.error).toMatchObject({
+      code: 'UPDATE_REQUIRED',
+      details: { minimumVersion: '9.0.0' },
+    });
   });
 });

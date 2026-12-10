@@ -43,11 +43,34 @@ export interface ChangePreview {
 
 export type EffectiveFrom = 'immediately' | 'next_billing_period';
 
+/** A transaction the customer was billed for (one invoice). */
+export interface BilledTransaction {
+  id: string;
+  customerId: string;
+  /** paid = collected; due = billed, not collected yet; past_due = collection failed. */
+  status: 'paid' | 'due' | 'past_due';
+  billedAt: Date;
+  /** Grand total, minor units as a string. */
+  amount: string;
+  currency: string;
+  priceId: string | null;
+  /** The card that paid it, when a card did. */
+  card: { brand: string; last4: string } | null;
+}
+
 export interface BillingGateway {
   /** Verifies the signature over the RAW body and parses the event. Throws if invalid. */
   parseWebhook(rawBody: string, signature: string): Promise<BillingEvent>;
   /** Hosted self-service portal (invoices, payment method, cancel). */
   createPortalUrl(customerId: string, subscriptionIds: string[]): Promise<string>;
+  /** Billed transactions of these customers, newest first (at most `limit`; `ids` narrows). */
+  listBilledTransactions(
+    customerIds: string[],
+    limit: number,
+    ids?: string[],
+  ): Promise<BilledTransaction[]>;
+  /** Short-lived URL of a transaction's invoice PDF. */
+  invoicePdfUrl(transactionId: string): Promise<string>;
   /** Existing Paddle customer for this email, or a new one. */
   ensureCustomer(email: string, name: string | null): Promise<string>;
   /** Server-created transaction the website opens with Paddle.js (`transactionId`). */

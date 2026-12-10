@@ -11,3 +11,17 @@ export const googleCallbackSchema = {
     z.object({ error: z.string().max(128), state: z.string().max(256).optional() }),
   ]),
 };
+
+export const emailSignInSchema = {
+  body: z.object({
+    email: z
+      .email()
+      .max(254)
+      .transform((e) => e.trim().toLowerCase()),
+    returnTo: z.string().max(512).optional(),
+  }),
+};
+
+export const emailSignInCompleteSchema = {
+  body: z.object({ token: z.string().min(20).max(128) }),
+};

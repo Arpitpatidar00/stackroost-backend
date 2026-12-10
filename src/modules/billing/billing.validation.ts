@@ -14,3 +14,9 @@ export const couponPreviewSchema = {
 export const planChangeSchema = {
   body: z.object({ priceId }),
 };
+
+export const invoicePdfSchema = {
+  params: z.object({
+    transactionId: z.string().regex(/^txn_[a-z0-9]{10,64}$/, 'Paddle transaction id'),
+  }),
+};

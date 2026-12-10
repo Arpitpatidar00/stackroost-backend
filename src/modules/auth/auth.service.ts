@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { UnitOfWork } from '@/db/unitOfWork';
-import type { Role } from '@/generated/prisma/client';
+import type { Repositories, UnitOfWork } from '@/db/unitOfWork';
+import type { Account, Role } from '@/generated/prisma/client';
 import { addDays, type Clock } from '@/shared/clock';
 import { pkceChallenge, type Signer } from '@/shared/crypto/signed';
 import { randomToken, safeEqual, sha256 } from '@/shared/crypto/tokens';
@@ -11,6 +11,8 @@ export interface AuthConfig {
   sessionTtlDays: number;
   sessionIdleDays: number;
   adminEmails: readonly string[];
+  /** Where emailed sign-in links point (the website opens them and finishes sign-in). */
+  websiteUrl: string;
 }
 
 export interface SessionPrincipal {
@@ -31,7 +33,12 @@ const oauthStateSchema = z.object({
 });
 type OAuthState = z.infer<typeof oauthStateSchema>;
 
+const view = (a: Account) => ({ id: a.id, email: a.email, name: a.name, role: a.role });
+
 const STATE_TTL_MS = 10 * 60 * 1000;
+/** Emailed sign-in links: short-lived, single use, and a few per address per hour. */
+export const EMAIL_LINK_TTL_MINUTES = 15;
+export const EMAIL_LINKS_PER_HOUR = 5;
 /** Sliding idle expiry is refreshed at most this often (bounded write load). */
 const TOUCH_EVERY_MS = 5 * 60 * 1000;
 
@@ -116,21 +123,79 @@ export class AuthService {
         promoteToAdmin: this.config.adminEmails.includes(identity.email),
         now,
       });
-      const sessionToken = randomToken();
-      const expiresAt = addDays(now, this.config.sessionTtlDays);
-      await tx.auth.createSession({
-        tokenHash: sha256(sessionToken),
-        accountId: account.id,
-        expiresAt,
+      return {
+        ...(await this.openSession(tx, account.id, now)),
+        returnTo: flow.returnTo,
+        account: view(account),
+      };
+    });
+  }
+
+  /**
+   * "Email me a sign-in link". Always does the same work whether or not an
+   * account exists, so the response never reveals who has one. The link points
+   * at the website, which posts the token back: mail scanners that prefetch
+   * links (GET) can't burn it, and the token stays out of server logs (#hash).
+   */
+  async requestEmailSignIn(email: string, returnTo?: string): Promise<void> {
+    await this.uow.transaction(async (tx) => {
+      const now = this.clock.now();
+      const recent = await tx.auth.countEmailTokensSince(
+        email,
+        new Date(now.getTime() - 3_600_000),
+      );
+      if (recent >= EMAIL_LINKS_PER_HOUR) {
+        throw new AppError(
+          'RATE_LIMITED',
+          'Too many sign-in links for this address. Check your inbox, or try again in an hour.',
+          429,
+        );
+      }
+      const token = randomToken();
+      await tx.auth.createEmailToken({
+        tokenHash: sha256(token),
+        email,
+        returnTo: safeReturnTo(returnTo),
+        expiresAt: new Date(now.getTime() + EMAIL_LINK_TTL_MINUTES * 60_000),
+        now,
+      });
+      const link = new URL('/login/email', this.config.websiteUrl);
+      link.hash = `token=${token}`;
+      await tx.outbox.enqueue({
+        type: 'email.sign_in_link',
+        payload: { email, link: link.toString(), expiresInMinutes: EMAIL_LINK_TTL_MINUTES },
+      });
+    });
+  }
+
+  /** The website posts the token from the link: single use, then a normal session. */
+  async completeEmailSignIn(token: string) {
+    return this.uow.transaction(async (tx) => {
+      const now = this.clock.now();
+      const link = await tx.auth.consumeEmailToken(sha256(token), now);
+      if (!link) {
+        throw AppError.unauthenticated(
+          'This sign-in link has expired or was already used. Ask for a new one.',
+        );
+      }
+      const account = await tx.accounts.signInByEmail({
+        email: link.email,
+        promoteToAdmin: this.config.adminEmails.includes(link.email),
         now,
       });
       return {
-        sessionToken,
-        expiresAt,
-        returnTo: flow.returnTo,
-        account: { id: account.id, email: account.email, name: account.name, role: account.role },
+        ...(await this.openSession(tx, account.id, now)),
+        returnTo: link.returnTo,
+        account: view(account),
       };
     });
+  }
+
+  private async openSession(tx: Repositories, accountId: string, now: Date) {
+    const sessionToken = randomToken();
+    const expiresAt = addDays(now, this.config.sessionTtlDays);
+    await tx.auth.createSession({ tokenHash: sha256(sessionToken), accountId, expiresAt, now });
+    return { sessionToken, expiresAt };
   }
 
   async authenticate(sessionToken: string): Promise<SessionPrincipal | null> {

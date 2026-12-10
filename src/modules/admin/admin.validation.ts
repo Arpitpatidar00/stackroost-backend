@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { SEMVER_PATTERN } from '@/domain/appVersion/semver';
+import { APP_PLATFORMS } from '@/modules/appVersion/appVersion.service';
 import { FEATURE_IDS, MODULE_IDS } from '@/domain/catalog/modules';
 import { paginationQuery } from '@/shared/http/pagination';
 
@@ -110,4 +112,22 @@ export const auditLogSchema = {
     targetType: z.string().max(40).optional(),
     targetId: id.optional(),
   }),
+};
+
+// ---- forced updates ----
+const semver = z.string().trim().max(64).regex(SEMVER_PATTERN, 'semantic version (1.4.0)');
+
+export const appVersionParamsSchema = {
+  params: z.object({ platform: z.enum(APP_PLATFORMS) }),
+};
+
+export const setAppVersionPolicySchema = {
+  params: appVersionParamsSchema.params,
+  body: z
+    .object({
+      minimumVersion: semver,
+      latestVersion: semver.nullable().optional(),
+      message: z.string().trim().min(1).max(280).nullable().optional(),
+    })
+    .strict(),
 };

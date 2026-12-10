@@ -4,6 +4,10 @@ import {
   PrismaAccountsRepository,
   type AccountsRepository,
 } from '@/modules/accounts/accounts.repository';
+import {
+  PrismaAppVersionRepository,
+  type AppVersionRepository,
+} from '@/modules/appVersion/appVersion.repository';
 import { PrismaAuditRepository, type AuditRepository } from '@/modules/audit/audit.repository';
 import { PrismaAuthRepository, type AuthRepository } from '@/modules/auth/auth.repository';
 import {
@@ -42,6 +46,7 @@ export interface Repositories {
   webhookEvents: WebhookEventsRepository;
   licenses: LicensesRepository;
   activations: ActivationsRepository;
+  appVersions: AppVersionRepository;
   outbox: OutboxRepository;
 }
 
@@ -65,6 +70,7 @@ export const createRepositories = (db: DbClient): Repositories => ({
   webhookEvents: new PrismaWebhookEventsRepository(db),
   licenses: new PrismaLicensesRepository(db),
   activations: new PrismaActivationsRepository(db),
+  appVersions: new PrismaAppVersionRepository(db),
   outbox: new PrismaOutboxRepository(db),
 });
 

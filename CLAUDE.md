@@ -10,7 +10,7 @@ npm run dev / npm run worker     # API (:4000) / outbox worker
 npm run check                    # typecheck + lint + format + tests — run before "done"
 npm test                         # vitest; no database needed
 npm run test:integration         # same flows on real Postgres (DATABASE_URL_TEST)
-npm run seed:plans               # Basic / Pro / Max
+npm run seed:plans               # Pro / Max
 npm run db:migrate               # new migration after a schema change (commit it)
 npm run keys:generate            # Ed25519 license-signing keypair
 ```

@@ -1,6 +1,6 @@
-import type { EventEntity } from '@paddle/paddle-node-sdk';
+import type { EventEntity, Transaction } from '@paddle/paddle-node-sdk';
 import { describe, expect, it } from 'vitest';
-import { toBillingEvent } from './paddle.mapper';
+import { toBilledTransaction, toBillingEvent } from './paddle.mapper';
 
 // Shaped like the SDK's deserialised events (camelCase), cast for the test.
 const event = (eventType: string, data: unknown) =>
@@ -71,5 +71,53 @@ describe('toBillingEvent', () => {
 
   it('marks events we do not handle as ignored (acknowledged, not failed)', () => {
     expect(toBillingEvent(event('payout.paid', {})).kind).toBe('ignored');
+  });
+});
+
+describe('toBilledTransaction', () => {
+  const txn = (over: Record<string, unknown> = {}) =>
+    ({
+      id: 'txn_1',
+      status: 'completed',
+      customerId: 'ctm_1',
+      billedAt: '2026-11-01T10:00:00Z',
+      currencyCode: 'USD',
+      items: [{ price: { id: 'pri_max_m' } }],
+      details: { totals: { grandTotal: '1900' } },
+      payments: [
+        { methodDetails: { type: 'card', card: { type: 'mastercard', last4: '1111' } } },
+        { methodDetails: { type: 'card', card: { type: 'visa', last4: '4242' } } },
+      ],
+      ...over,
+    }) as unknown as Transaction;
+
+  it('maps a collected transaction, with the card of the last attempt', () => {
+    expect(toBilledTransaction(txn())).toEqual({
+      id: 'txn_1',
+      customerId: 'ctm_1',
+      status: 'paid',
+      billedAt: new Date('2026-11-01T10:00:00Z'),
+      amount: '1900',
+      currency: 'USD',
+      priceId: 'pri_max_m',
+      card: { brand: 'visa', last4: '4242' },
+    });
+  });
+
+  it('maps billed → due and past_due → past_due; PayPal has no card', () => {
+    expect(toBilledTransaction(txn({ status: 'billed' }))?.status).toBe('due');
+    const pp = txn({
+      status: 'past_due',
+      payments: [{ methodDetails: { type: 'paypal', card: null } }],
+    });
+    expect(toBilledTransaction(pp)).toMatchObject({ status: 'past_due', card: null });
+  });
+
+  it('skips what is not an invoice', () => {
+    expect(toBilledTransaction(txn({ status: 'draft' }))).toBeNull();
+    expect(toBilledTransaction(txn({ status: 'canceled' }))).toBeNull();
+    expect(toBilledTransaction(txn({ billedAt: null }))).toBeNull();
+    expect(toBilledTransaction(txn({ customerId: null }))).toBeNull();
+    expect(toBilledTransaction(txn({ details: null }))).toBeNull();
   });
 });

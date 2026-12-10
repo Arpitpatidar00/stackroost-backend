@@ -6,6 +6,7 @@ import {
   previewLicenseKey,
 } from '@/domain/licensing/licenseKey';
 import type { LicenseTokenSigner } from '@/domain/licensing/licenseToken';
+import type { AppVersionService } from '@/modules/appVersion/appVersion.service';
 import type { EntitlementsService } from '@/modules/billing/entitlements.service';
 import { addDays, type Clock } from '@/shared/clock';
 import { sha256 } from '@/shared/crypto/tokens';
@@ -52,6 +53,7 @@ export class LicensesService {
     private readonly signer: LicenseTokenSigner,
     private readonly clock: Clock,
     private readonly config: LicenseConfig,
+    private readonly versions: Pick<AppVersionService, 'assertSupported'>,
   ) {}
 
   /**
@@ -78,6 +80,8 @@ export class LicensesService {
     if (!isWellFormedLicenseKey(key)) return Promise.reject(invalid());
 
     return this.uow.transaction(async (tx) => {
+      // Builds below the minimum must update first (forced update, enforced here too).
+      await this.versions.assertSupported(tx, 'macos', device.appVersion);
       const license = usable(await tx.licenses.findByKeyHash(sha256(key)));
       await tx.licenses.lockForUpdate(license.id);
       const already = await tx.activations.find(license.id, device.deviceId);
@@ -103,6 +107,7 @@ export class LicensesService {
       throw new AppError('LICENSE_INVALID', 'This activation expired. Activate again.', 403);
     }
     return this.uow.transaction(async (tx) => {
+      await this.versions.assertSupported(tx, 'macos', appVersion);
       const activation = await tx.activations.find(claims.sub, claims.dev);
       // Removed from the account page → this Mac must activate again.
       if (!activation) throw invalid();
@@ -172,6 +177,16 @@ export class LicensesService {
       });
       return { licenseKey: key, preview };
     });
+  }
+
+  /** Account deletion: revoke the key (no activation or refresh) and free every Mac. */
+  async revokeForDeletion(tx: Repositories, accountId: string): Promise<void> {
+    const license = await tx.licenses.findByAccount(accountId);
+    if (!license) return;
+    await tx.licenses.setStatus(license.id, 'revoked');
+    for (const activation of await tx.activations.list(license.id)) {
+      await tx.activations.delete(license.id, activation.id);
+    }
   }
 
   /** Admin: revoke (blocks activation/refresh) or restore. */

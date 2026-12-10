@@ -82,6 +82,38 @@ describe('on Postgres', () => {
     expect(after.body.data.plan.key).toBe('max');
   });
 
+  it('account deletion: one transaction, billing rows kept, same Google account can return', async () => {
+    const { cookie, account } = await h.signIn('leaver@example.com');
+    await h.subscribe(account.id);
+    const key = await keyFromOutbox();
+    await request(h.app)
+      .post('/v1/licenses/activate')
+      .send({
+        licenseKey: key,
+        deviceId: 'device-000000000001',
+        deviceName: 'Mac',
+        appVersion: '0.2.0',
+      })
+      .expect(200);
+
+    await request(h.app).delete('/v1/account').set(fromSite(cookie)).expect(204);
+
+    const gone = await prisma.account.findUniqueOrThrow({ where: { id: account.id } });
+    expect(gone).toMatchObject({ googleSub: null, name: null });
+    expect(gone.email).toBe(`deleted+${account.id}@deleted.invalid`);
+    expect(gone.deletedAt).not.toBeNull();
+    expect(await prisma.session.count({ where: { accountId: account.id } })).toBe(0);
+    expect(await prisma.activation.count()).toBe(0);
+    expect((await prisma.license.findFirstOrThrow()).status).toBe('revoked');
+    expect(await prisma.subscription.count()).toBe(1); // financial history kept
+    expect((await prisma.customer.findFirstOrThrow()).email).toBeNull();
+    expect(await prisma.auditLog.count({ where: { action: 'account.delete' } })).toBe(1);
+
+    // The unique email is free again: the same person can sign up afresh.
+    const again = await h.signIn('leaver@example.com');
+    expect(again.account.id).not.toBe(account.id);
+  });
+
   it('scheduled downgrade: applied before renewal, previous plan kept until period end', async () => {
     const real = h.container.infra.uow;
     const acct = await real.repos.accounts.upsertByEmail('pro@example.com');

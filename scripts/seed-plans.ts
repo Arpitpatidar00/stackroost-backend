@@ -1,5 +1,5 @@
 /**
- * Seeds the three launch plans (idempotent: upsert by key; existing plans keep
+ * Seeds the two launch plans (Pro, Max) (idempotent: upsert by key; existing plans keep
  * their modules unless --force). Prices are NOT created here — they live in
  * Paddle: create them through the admin API (POST /v1/admin/plans/:id/prices),
  * which creates the Paddle product + price and mirrors them.
@@ -7,63 +7,36 @@
  *   npm run seed:plans [-- --force]
  */
 import { createPrisma } from '../src/db/prisma';
+import { FEATURE_IDS, MODULE_IDS } from '../src/domain/catalog/modules';
+
+// The two launch plans, as on the website's pricing page (Pro / Max).
+const PRO_MODULES = [
+  'homebrew',
+  'ports',
+  'docker',
+  'projects',
+  'doctor',
+  'maclean',
+  'claude',
+  'toolbox',
+];
 
 const PLANS = [
   {
-    key: 'basic',
-    name: 'Basic',
-    rank: 1,
-    description: 'Local development essentials.',
-    modules: ['homebrew', 'ports', 'doctor', 'maclean', 'toolbox', 'claude'],
-    features: [],
-  },
-  {
     key: 'pro',
     name: 'Pro',
-    rank: 2,
-    description: 'Everything for a full-stack developer.',
-    modules: [
-      'homebrew',
-      'ports',
-      'doctor',
-      'maclean',
-      'toolbox',
-      'claude',
-      'docker',
-      'databases',
-      'projects',
-      'remote',
-      'secrets',
-      'domains',
-    ],
+    rank: 1,
+    description: 'Your local stack and your Mac.',
+    modules: PRO_MODULES,
     features: ['maclean.deep_scan', 'maclean.clean'],
   },
   {
     key: 'max',
     name: 'Max',
-    rank: 3,
-    description: 'Every module, including cloud, Kafka and devices.',
-    modules: [
-      'homebrew',
-      'ports',
-      'doctor',
-      'maclean',
-      'toolbox',
-      'claude',
-      'docker',
-      'databases',
-      'projects',
-      'remote',
-      'secrets',
-      'domains',
-      'kafka',
-      'cloud',
-      'network',
-      'devices',
-      'releases',
-      'backups',
-    ],
-    features: ['maclean.deep_scan', 'maclean.clean', 'remote.terminal'],
+    rank: 2,
+    description: 'Every module, servers and cloud included.',
+    modules: [...MODULE_IDS],
+    features: [...FEATURE_IDS],
   },
 ];
 

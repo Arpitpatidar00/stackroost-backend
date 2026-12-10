@@ -27,9 +27,10 @@ export class OutboxWorker {
     const jobs = await this.uow.repos.outbox.claimDue(batchSize, now);
     for (const job of jobs) {
       try {
-        await this.mailer.send(
-          renderEmail({ type: job.type, payload: job.payload } as OutboxMessage),
-        );
+        await this.mailer.send({
+          ...renderEmail({ type: job.type, payload: job.payload } as OutboxMessage),
+          idempotencyKey: `outbox:${job.id}`,
+        });
         await this.uow.repos.outbox.markDone(job.id);
       } catch (e) {
         const error = e instanceof Error ? e.message : String(e);

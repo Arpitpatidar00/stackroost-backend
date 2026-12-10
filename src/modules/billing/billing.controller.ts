@@ -5,7 +5,12 @@ import { AppError } from '@/shared/errors/AppError';
 import { noContent, ok } from '@/shared/http/response';
 import { input } from '@/shared/http/validate';
 import type { BillingService } from './billing.service';
-import { checkoutSchema, couponPreviewSchema, planChangeSchema } from './billing.validation';
+import {
+  checkoutSchema,
+  couponPreviewSchema,
+  invoicePdfSchema,
+  planChangeSchema,
+} from './billing.validation';
 import type { SubscriptionsService } from './subscriptions.service';
 
 export class BillingController {
@@ -53,5 +58,16 @@ export class BillingController {
 
   portal = async (req: Request, res: Response) => {
     ok(res, { url: await this.billing.portalUrl(principal(req).accountId) });
+  };
+
+  invoices = async (req: Request, res: Response) => {
+    ok(res, await this.billing.invoices(principal(req).accountId));
+  };
+
+  invoicePdf = async (req: Request, res: Response) => {
+    const { params } = input(req, invoicePdfSchema);
+    ok(res, {
+      url: await this.billing.invoicePdfUrl(principal(req).accountId, params.transactionId),
+    });
   };
 }

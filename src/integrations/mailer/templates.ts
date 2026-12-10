@@ -16,5 +16,11 @@ export function renderEmail(message: OutboxMessage): Email {
         subject: 'Your new Stackroost license key',
         text: `Your Stackroost license key was replaced. The old key no longer activates new Macs.\n\nNew key:\n\n    ${message.payload.licenseKey}`,
       };
+    case 'email.sign_in_link':
+      return {
+        to: message.payload.email,
+        subject: 'Your Stackroost sign-in link',
+        text: `Open this link to sign in to Stackroost:\n\n${message.payload.link}\n\nIt works once and expires in ${String(message.payload.expiresInMinutes)} minutes.\n\nDidn't ask for it? Ignore this email: nobody can sign in without the link.`,
+      };
   }
 }

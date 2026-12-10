@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { actorOf } from '@/middleware/auth';
+import type { AppVersionService } from '@/modules/appVersion/appVersion.service';
 import type { AuditService } from '@/modules/audit/audit.service';
 import type { CatalogService } from '@/modules/catalog/catalog.service';
 import type { CouponsService } from '@/modules/coupons/coupons.service';
@@ -20,7 +21,17 @@ export class AdminController {
     private readonly catalog: CatalogService,
     private readonly coupons: CouponsService,
     private readonly audit: AuditService,
+    private readonly appVersions: AppVersionService,
   ) {}
+
+  // ---- forced updates ----
+  appVersionPolicy = async (req: Request, res: Response) => {
+    ok(res, await this.appVersions.adminGet(input(req, s.appVersionParamsSchema).params.platform));
+  };
+  setAppVersionPolicy = async (req: Request, res: Response) => {
+    const { params, body } = input(req, s.setAppVersionPolicySchema);
+    ok(res, await this.appVersions.setPolicy(actorOf(req), params.platform, body));
+  };
 
   stats = async (_req: Request, res: Response) => {
     ok(res, await this.insights.overview());

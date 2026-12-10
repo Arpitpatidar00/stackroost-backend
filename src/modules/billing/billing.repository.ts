@@ -34,6 +34,8 @@ export interface CustomersRepository {
   /** Only provided fields are written; absent ones keep their stored value. */
   upsert(data: CustomerUpsert): Promise<Customer>;
   listByAccount(accountId: string): Promise<Customer[]>;
+  /** Account deletion: forget the buyer's email; the Paddle customer id stays for billing records. */
+  clearEmailForAccount(accountId: string): Promise<number>;
 }
 
 export interface SubscriptionsRepository {
@@ -81,6 +83,14 @@ export class PrismaCustomersRepository implements CustomersRepository {
 
   listByAccount(accountId: string) {
     return this.db.customer.findMany({ where: { accountId } });
+  }
+
+  async clearEmailForAccount(accountId: string) {
+    const { count } = await this.db.customer.updateMany({
+      where: { accountId },
+      data: { email: null },
+    });
+    return count;
   }
 }
 

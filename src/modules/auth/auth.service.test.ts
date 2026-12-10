@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ADMIN_EMAIL, createHarness } from '../../../test/fakes/harness';
-import { safeReturnTo } from './auth.service';
+import { EMAIL_LINK_TTL_MINUTES, EMAIL_LINKS_PER_HOUR, safeReturnTo } from './auth.service';
 
 let h: ReturnType<typeof createHarness>;
 beforeEach(() => {
@@ -114,5 +114,84 @@ describe('safeReturnTo (open-redirect guard)', () => {
     [undefined, '/account'],
   ])('%s → %s', (input, expected) => {
     expect(safeReturnTo(input)).toBe(expected);
+  });
+});
+
+describe('email sign-in links', () => {
+  const linkToken = (i = 0) => {
+    const { link } = h.uow.outboxOf('email.sign_in_link')[i]!;
+    return new URL(link).hash.replace('#token=', '');
+  };
+
+  it('emails a one-time link to the website; only its hash is stored', async () => {
+    await h.auth.requestEmailSignIn('dev@example.com', '/pricing?checkout=pri_x');
+    const [mail] = h.uow.outboxOf('email.sign_in_link');
+    expect(mail).toMatchObject({
+      email: 'dev@example.com',
+      expiresInMinutes: EMAIL_LINK_TTL_MINUTES,
+    });
+    expect(new URL(mail!.link).pathname).toBe('/login/email');
+    const stored = [...h.uow.state.emailTokens.values()];
+    expect(stored).toHaveLength(1);
+    expect(stored[0]!.tokenHash).not.toContain(linkToken());
+  });
+
+  it('the link signs in (creating the account) exactly once, to the saved page', async () => {
+    await h.auth.requestEmailSignIn('new@example.com', '/pricing?checkout=pri_x');
+    const token = linkToken();
+    const done = await h.auth.completeEmailSignIn(token);
+    expect(done.returnTo).toBe('/pricing?checkout=pri_x');
+    expect(done.account).toMatchObject({ email: 'new@example.com', role: 'user' });
+    expect(await h.auth.authenticate(done.sessionToken)).toMatchObject({
+      email: 'new@example.com',
+    });
+    await expect(h.auth.completeEmailSignIn(token)).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('signs in to the existing account (e.g. one made by Google) and keeps its identity', async () => {
+    await complete('both@example.com');
+    await h.auth.requestEmailSignIn('both@example.com');
+    const done = await h.auth.completeEmailSignIn(linkToken());
+    const accounts = [...h.uow.state.accounts.values()].filter(
+      (a) => a.email === 'both@example.com',
+    );
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]!.googleSub).toBe('sub-both@example.com');
+    expect(done.account.id).toBe(accounts[0]!.id);
+  });
+
+  it('expired links do not sign in', async () => {
+    await h.auth.requestEmailSignIn('late@example.com');
+    h.clock.current = new Date(h.clock.current.getTime() + (EMAIL_LINK_TTL_MINUTES + 1) * 60_000);
+    await expect(h.auth.completeEmailSignIn(linkToken())).rejects.toMatchObject({
+      code: 'UNAUTHENTICATED',
+    });
+    expect(await h.auth.purgeExpiredSessions()).toBe(1); // the dead link is cleaned up
+  });
+
+  it('a made-up token does not sign in', async () => {
+    await expect(h.auth.completeEmailSignIn('x'.repeat(43))).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('throttles links per address, then allows more an hour later', async () => {
+    for (let i = 0; i < EMAIL_LINKS_PER_HOUR; i++) await h.auth.requestEmailSignIn('a@example.com');
+    await expect(h.auth.requestEmailSignIn('a@example.com')).rejects.toMatchObject({
+      code: 'RATE_LIMITED',
+      status: 429,
+    });
+    await h.auth.requestEmailSignIn('b@example.com'); // other addresses are unaffected
+    h.clock.current = new Date(h.clock.current.getTime() + 61 * 60_000);
+    await h.auth.requestEmailSignIn('a@example.com');
+    expect(h.uow.outboxOf('email.sign_in_link')).toHaveLength(EMAIL_LINKS_PER_HOUR + 2);
+  });
+
+  it('promotes configured admin emails, as Google sign-in does', async () => {
+    await h.auth.requestEmailSignIn(ADMIN_EMAIL);
+    expect((await h.auth.completeEmailSignIn(linkToken())).account.role).toBe('admin');
+  });
+
+  it('never redirects off-site after sign-in', async () => {
+    await h.auth.requestEmailSignIn('x@example.com', '//evil.example');
+    expect((await h.auth.completeEmailSignIn(linkToken())).returnTo).toBe('/account');
   });
 });

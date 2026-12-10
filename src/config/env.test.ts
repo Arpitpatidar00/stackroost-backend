@@ -15,6 +15,7 @@ const base = {
   PADDLE_CLIENT_TOKEN: 'live_x',
   LICENSE_SIGNING_PRIVATE_KEY: 'k',
   LICENSE_SIGNING_PUBLIC_KEY: 'k',
+  RESEND_API_KEY: 're_x',
 };
 
 describe('loadEnv (production hardening)', () => {
@@ -27,6 +28,7 @@ describe('loadEnv (production hardening)', () => {
     [{ PADDLE_API_KEY: 'pdl_sdbx_apikey_x' }, 'PADDLE_API_KEY'],
     [{ PADDLE_WEBHOOK_IP_ALLOWLIST: 'false' }, 'PADDLE_WEBHOOK_IP_ALLOWLIST'],
     [{ SESSION_SECRET: 'short' }, 'SESSION_SECRET'],
+    [{ RESEND_API_KEY: undefined }, 'RESEND_API_KEY'],
   ])('refuses %o', (override, key) => {
     expect(() => loadEnv({ ...base, ...override })).toThrow(key);
   });

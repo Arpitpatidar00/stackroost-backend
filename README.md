@@ -5,7 +5,7 @@ Accounts, subscriptions, licensing and the admin API for **Stackroost** (macOS a
 **The product flow**
 
 1. **Register / sign in with Google** on the website (OpenID Connect, code + PKCE).
-2. Nothing is unlocked yet — the pricing page shows **Basic / Pro / Max** (admin-managed).
+2. Nothing is unlocked yet — the pricing page shows **Pro / Max** (admin-managed).
 3. **Subscribe** through Paddle checkout, optionally with an **admin-created coupon**.
 4. Paddle confirms → a **license key** is emailed → the app activates and unlocks exactly the
    plan's modules (signed Ed25519 token, verified offline).
@@ -23,7 +23,7 @@ cp .env.example .env           # fill Google OAuth + Paddle sandbox values, SESS
 npm run keys:generate >> .env  # Ed25519 license-signing keypair (replace the empty lines)
 docker compose up -d db        # Postgres 16 on :5432
 npm run db:deploy              # apply migrations (db:migrate when you change the schema)
-npm run seed:plans             # Basic / Pro / Max (prices are created via the admin API)
+npm run seed:plans             # Pro / Max (prices are created via the admin API)
 npm run dev                    # API on :4000
 npm run worker                 # emails, scheduled downgrades, housekeeping (separate terminal)
 ```

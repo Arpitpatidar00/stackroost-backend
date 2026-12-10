@@ -64,6 +64,8 @@ const schema = z
     DOWNGRADE_APPLY_LEAD_MINUTES: z.coerce.number().int().positive().default(60),
 
     MAIL_FROM: z.string().min(1).default('Stackroost <hello@stackroost.dev>'),
+    /** Resend API key. Required in production (licence keys are only delivered by email). */
+    RESEND_API_KEY: z.string().min(1).optional(),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV !== 'production') return;
@@ -78,6 +80,13 @@ const schema = z
         code: 'custom',
         path: ['PADDLE_API_KEY'],
         message: 'expected a live key (pdl_live_…)',
+      });
+    }
+    if (!env.RESEND_API_KEY) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['RESEND_API_KEY'],
+        message: 'required in production (licence keys are delivered by email)',
       });
     }
     if (env.PADDLE_WEBHOOK_IP_ALLOWLIST === false) {

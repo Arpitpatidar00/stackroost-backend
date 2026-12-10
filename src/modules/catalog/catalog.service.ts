@@ -10,6 +10,11 @@ export interface CheckoutConfig {
   clientToken: string;
 }
 
+/** Public licence terms shown on the pricing page (same for every plan). */
+export interface LicenseTerms {
+  maxDevices: number;
+}
+
 const publicPlan = (p: PlanWithPrices) => ({
   key: p.key,
   name: p.name,
@@ -35,6 +40,7 @@ export class CatalogService {
     private readonly gateway: CatalogGateway,
     private readonly audit: AuditService,
     private readonly checkout: CheckoutConfig,
+    private readonly license: LicenseTerms,
   ) {}
 
   async publicCatalogue() {
@@ -43,6 +49,7 @@ export class CatalogService {
       plans: plans.filter((p) => p.prices.length > 0).map(publicPlan),
       // Paddle.js on the website initialises with these (the client token is public by design).
       checkout: this.checkout,
+      license: this.license,
     };
   }
 

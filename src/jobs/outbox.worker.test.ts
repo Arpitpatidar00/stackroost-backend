@@ -34,6 +34,8 @@ describe('OutboxWorker', () => {
     expect(sent).toEqual([
       expect.objectContaining({ to: 'a@b.co', subject: 'Your Stackroost license' }),
     ]);
+    // Retries of the same job reuse one key, so the provider can drop duplicates.
+    expect(sent[0]!.idempotencyKey).toMatch(/^outbox:/);
   });
 
   it('backs off on failure instead of hammering the provider', async () => {

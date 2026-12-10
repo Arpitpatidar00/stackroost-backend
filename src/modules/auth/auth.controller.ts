@@ -3,7 +3,12 @@ import { principal } from '@/middleware/auth';
 import { noContent, ok } from '@/shared/http/response';
 import { input } from '@/shared/http/validate';
 import type { AuthService } from './auth.service';
-import { googleCallbackSchema, startGoogleSchema } from './auth.validation';
+import {
+  emailSignInCompleteSchema,
+  emailSignInSchema,
+  googleCallbackSchema,
+  startGoogleSchema,
+} from './auth.validation';
 
 const STATE_COOKIE = 'sr_oauth';
 
@@ -47,6 +52,21 @@ export class AuthController {
     } catch {
       res.redirect(302, new URL('/login?error=failed', this.websiteUrl).toString());
     }
+  };
+
+  /** POST /auth/email → 204 whether or not the address has an account (no enumeration). */
+  requestEmailLink = async (req: Request, res: Response) => {
+    const { body } = input(req, emailSignInSchema);
+    await this.auth.requestEmailSignIn(body.email, body.returnTo);
+    noContent(res);
+  };
+
+  /** POST /auth/email/complete → session cookie + where to go next. */
+  completeEmailLink = async (req: Request, res: Response) => {
+    const { body } = input(req, emailSignInCompleteSchema);
+    const { sessionToken, expiresAt, returnTo } = await this.auth.completeEmailSignIn(body.token);
+    res.cookie(this.sessionCookie, sessionToken, this.cookie('/', { expires: expiresAt }));
+    ok(res, { returnTo });
   };
 
   me = (req: Request, res: Response) => {

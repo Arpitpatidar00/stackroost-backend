@@ -3,7 +3,12 @@ import { publicRoute } from '@/middleware/auth';
 import type { RateLimits } from '@/middleware/rateLimits';
 import { validate } from '@/shared/http/validate';
 import type { BillingController } from './billing.controller';
-import { checkoutSchema, couponPreviewSchema, planChangeSchema } from './billing.validation';
+import {
+  checkoutSchema,
+  couponPreviewSchema,
+  invoicePdfSchema,
+  planChangeSchema,
+} from './billing.validation';
 
 /** Mounted BEFORE the JSON body parser (app.ts): verification needs the raw bytes. */
 export function billingWebhookRoutes(ctrl: BillingController, ipAllowlist: RequestHandler): Router {
@@ -49,5 +54,13 @@ export function billingRoutes(
   );
   r.delete('/subscription/change', session, ctrl.cancelScheduledChange);
   r.post('/portal', session, limits.billing, ctrl.portal);
+  r.get('/invoices', session, limits.billing, ctrl.invoices);
+  r.get(
+    '/invoices/:transactionId/pdf',
+    session,
+    limits.billing,
+    validate(invoicePdfSchema),
+    ctrl.invoicePdf,
+  );
   return r;
 }

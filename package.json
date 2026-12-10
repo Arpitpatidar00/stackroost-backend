@@ -27,7 +27,8 @@
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "seed:plans": "tsx --env-file=.env scripts/seed-plans.ts",
-    "start:worker": "node dist/worker.js"
+    "start:worker": "node dist/worker.js",
+    "dev:paddle": "tsx --env-file=.env scripts/dev-paddle.ts"
   },
   "dependencies": {
     "@paddle/paddle-node-sdk": "^3.10.0",

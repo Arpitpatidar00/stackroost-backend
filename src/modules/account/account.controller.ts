@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { principal } from '@/middleware/auth';
+import { actorOf, principal } from '@/middleware/auth';
 import { noContent, ok } from '@/shared/http/response';
 import { input } from '@/shared/http/validate';
 import type { AccountService } from './account.service';
@@ -16,6 +16,12 @@ export class AccountController {
   removeDevice = async (req: Request, res: Response) => {
     const { params } = input(req, removeDeviceSchema);
     await this.account.removeDevice(principal(req).accountId, params.deviceId);
+    noContent(res);
+  };
+
+  /** DELETE /account → 204. Every session is gone server-side, so the cookie is inert. */
+  deleteAccount = async (req: Request, res: Response) => {
+    await this.account.deleteAccount(actorOf(req));
     noContent(res);
   };
 

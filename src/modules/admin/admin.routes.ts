@@ -46,6 +46,9 @@ export function adminRoutes(
   r.post('/subscriptions/:id/pause', validate(s.subscriptionActionSchema), ctrl.pauseSubscription);
   r.post('/subscriptions/:id/resume', validate(s.subscriptionIdSchema), ctrl.resumeSubscription);
 
+  r.get('/app-versions/:platform', validate(s.appVersionParamsSchema), ctrl.appVersionPolicy);
+  r.put('/app-versions/:platform', validate(s.setAppVersionPolicySchema), ctrl.setAppVersionPolicy);
+
   r.get('/audit-log', validate(s.auditLogSchema), ctrl.auditLog);
   return r;
 }

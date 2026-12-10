@@ -3,11 +3,12 @@ import type {
   BillingEvent,
   BillingGateway,
   CatalogGateway,
+  BilledTransaction,
   ChangePreview,
   EffectiveFrom,
 } from '@/modules/billing/billing.gateway';
 import { AppError } from '@/shared/errors/AppError';
-import { toBillingEvent } from './paddle.mapper';
+import { BILLED_TRANSACTION_STATUSES, toBilledTransaction, toBillingEvent } from './paddle.mapper';
 
 /** Paddle's currency union, derived from the SDK signature (we validate ISO codes at the API). */
 type Currency = Parameters<Paddle['prices']['create']>[0]['unitPrice']['currencyCode'];
@@ -50,6 +51,32 @@ export class PaddleGateway implements BillingGateway, CatalogGateway {
     return upstream('open the billing portal', async () => {
       const session = await this.paddle.customerPortalSessions.create(customerId, subscriptionIds);
       return session.urls.general.overview;
+    });
+  }
+
+  listBilledTransactions(customerIds: string[], limit: number, ids?: string[]) {
+    return upstream('load your invoices', async () => {
+      if (customerIds.length === 0) return [];
+      // One page is enough: the website shows the most recent invoices only.
+      const page = await this.paddle.transactions
+        .list({
+          customerId: customerIds,
+          status: BILLED_TRANSACTION_STATUSES,
+          orderBy: 'billed_at[DESC]',
+          perPage: Math.min(Math.max(limit, 1), 30),
+          ...(ids && { id: ids }),
+        })
+        .next();
+      return page
+        .map(toBilledTransaction)
+        .filter((t): t is BilledTransaction => t !== null)
+        .slice(0, limit);
+    });
+  }
+
+  invoicePdfUrl(transactionId: string) {
+    return upstream('open the invoice', async () => {
+      return (await this.paddle.transactions.getInvoicePDF(transactionId)).url;
     });
   }
 

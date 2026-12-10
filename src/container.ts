@@ -5,6 +5,7 @@ import { PrismaUnitOfWork, type UnitOfWork } from '@/db/unitOfWork';
 import { LicenseTokenSigner } from '@/domain/licensing/licenseToken';
 import { GoogleIdentityProvider } from '@/integrations/google/google.identity';
 import { LogMailer, type Mailer } from '@/integrations/mailer/mailer';
+import { ResendMailer } from '@/integrations/mailer/resend.mailer';
 import { PaddleGateway } from '@/integrations/paddle/paddle.gateway';
 import { PaddleIpAllowlist, type IpAllowlist } from '@/integrations/paddle/paddle.ips';
 import { requireAdmin, requireSession, sessionCookieName } from '@/middleware/auth';
@@ -17,6 +18,8 @@ import { AdminController } from '@/modules/admin/admin.controller';
 import { AdminAccountsService } from '@/modules/admin/adminAccounts.service';
 import { AdminInsightsService } from '@/modules/admin/adminInsights.service';
 import { AdminSubscriptionsService } from '@/modules/admin/adminSubscriptions.service';
+import { AppVersionController } from '@/modules/appVersion/appVersion.controller';
+import { AppVersionService } from '@/modules/appVersion/appVersion.service';
 import { AuditService } from '@/modules/audit/audit.service';
 import { AuthController } from '@/modules/auth/auth.controller';
 import { AuthService } from '@/modules/auth/auth.service';
@@ -64,17 +67,29 @@ export function buildContainer(env: Env, infra: Infrastructure) {
   const audit = new AuditService(uow);
   const accounts = new AccountsService();
   const entitlements = new EntitlementsService(policy, clock);
-  const licenses = new LicensesService(uow, entitlements, signer, clock, {
-    tokenTtlDays: env.LICENSE_TOKEN_TTL_DAYS,
-    maxDevices: env.LICENSE_MAX_DEVICES,
-    refreshWindowDays: 30,
-  });
-  const catalog = new CatalogService(uow, gateway, audit, {
-    environment: env.PADDLE_ENV,
-    clientToken: env.PADDLE_CLIENT_TOKEN,
-  });
+  const appVersions = new AppVersionService(uow, audit);
+  const licenses = new LicensesService(
+    uow,
+    entitlements,
+    signer,
+    clock,
+    {
+      tokenTtlDays: env.LICENSE_TOKEN_TTL_DAYS,
+      maxDevices: env.LICENSE_MAX_DEVICES,
+      refreshWindowDays: 30,
+    },
+    appVersions,
+  );
+  const catalog = new CatalogService(
+    uow,
+    gateway,
+    audit,
+    { environment: env.PADDLE_ENV, clientToken: env.PADDLE_CLIENT_TOKEN },
+    { maxDevices: env.LICENSE_MAX_DEVICES },
+  );
   const coupons = new CouponsService(uow, gateway, audit, clock);
   const billing = new BillingService(uow, gateway, accounts, licenses, entitlements, hmac, log);
+  const account = new AccountService(uow, billing, licenses, audit, clock);
   const subscriptions = new SubscriptionsService(
     uow,
     gateway,
@@ -89,13 +104,25 @@ export function buildContainer(env: Env, infra: Infrastructure) {
     sessionTtlDays: env.SESSION_TTL_DAYS,
     sessionIdleDays: env.SESSION_IDLE_DAYS,
     adminEmails: env.ADMIN_EMAILS,
+    websiteUrl: env.WEBSITE_URL,
   });
 
   const cookieName = sessionCookieName(secureCookies);
   return {
     env,
     infra,
-    services: { auth, billing, subscriptions, checkout, catalog, coupons, licenses },
+    services: {
+      auth,
+      billing,
+      subscriptions,
+      checkout,
+      catalog,
+      coupons,
+      licenses,
+      account,
+      audit,
+      appVersions,
+    },
     limits: createRateLimits(infra.rateLimitStore),
     guards: {
       session: requireSession(auth, cookieName),
@@ -103,9 +130,10 @@ export function buildContainer(env: Env, infra: Infrastructure) {
     },
     controllers: {
       auth: new AuthController(auth, env.WEBSITE_URL, cookieName, secureCookies),
-      account: new AccountController(new AccountService(uow, billing, licenses)),
+      account: new AccountController(account),
       billing: new BillingController(billing, checkout, subscriptions),
       licenses: new LicensesController(licenses),
+      appVersion: new AppVersionController(appVersions),
       admin: new AdminController(
         new AdminAccountsService(uow, billing, licenses, auth, audit),
         new AdminSubscriptionsService(uow, gateway, audit),
@@ -113,6 +141,7 @@ export function buildContainer(env: Env, infra: Infrastructure) {
         catalog,
         coupons,
         audit,
+        appVersions,
       ),
     },
   };
@@ -132,8 +161,10 @@ export function createInfrastructure(env: Env): Infrastructure {
       env.GOOGLE_CLIENT_SECRET,
       new URL('/v1/auth/google/callback', env.API_URL).toString(),
     ),
-    // TODO(production): replace with a provider adapter (Resend/Postmark/SES) implementing Mailer.
-    mailer: new LogMailer(log),
+    // Resend when configured (always in production: env.ts enforces it); logs locally.
+    mailer: env.RESEND_API_KEY
+      ? new ResendMailer(env.RESEND_API_KEY, env.MAIL_FROM)
+      : new LogMailer(log),
     signer: new LicenseTokenSigner(
       env.LICENSE_SIGNING_PRIVATE_KEY,
       env.LICENSE_SIGNING_PUBLIC_KEY,

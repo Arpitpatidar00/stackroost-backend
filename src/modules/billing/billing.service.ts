@@ -8,6 +8,9 @@ import type { Logger } from '@/shared/logger';
 import type { BillingEvent, BillingGateway } from './billing.gateway';
 import type { EntitlementsService } from './entitlements.service';
 
+/** The account page lists this many recent invoices; older ones are in the billing portal. */
+const INVOICE_LIMIT = 12;
+
 type Handled<K extends BillingEvent['kind']> = Extract<BillingEvent, { kind: K }>;
 
 export type WebhookOutcome = 'processed' | 'duplicate' | 'ignored';
@@ -71,6 +74,18 @@ export class BillingService {
     });
   }
 
+  /**
+   * Account deletion: stop every live subscription in Paddle immediately.
+   * External and irreversible, so it runs before the local transaction; any
+   * failure aborts the deletion with nothing changed locally.
+   */
+  async cancelAllForDeletion(accountId: string): Promise<string[]> {
+    const subs = await this.uow.repos.subscriptions.listByAccount(accountId);
+    const live = subs.filter((s) => s.status !== 'canceled');
+    for (const sub of live) await this.gateway.cancel(sub.id, 'immediately');
+    return live.map((s) => s.id);
+  }
+
   /** Paddle-hosted portal: invoices, payment method, cancellation. */
   async portalUrl(accountId: string): Promise<string> {
     const [customer] = await this.uow.repos.customers.listByAccount(accountId);
@@ -80,6 +95,53 @@ export class BillingService {
       customer.id,
       subs.filter((s) => s.customerId === customer.id && s.status !== 'canceled').map((s) => s.id),
     );
+  }
+
+  /**
+   * Recent invoices and the card that paid the latest one, for the account
+   * page. Read live from Paddle (it is the ledger); only this account's
+   * customers are queried, so another account's invoices can never appear.
+   */
+  async invoices(accountId: string) {
+    const customers = await this.uow.repos.customers.listByAccount(accountId);
+    const billed = await this.gateway.listBilledTransactions(
+      customers.map((c) => c.id),
+      INVOICE_LIMIT,
+    );
+    const prices = new Map<string, Awaited<ReturnType<typeof this.priceLabel>>>();
+    for (const priceId of new Set(billed.map((t) => t.priceId).filter((p) => p !== null))) {
+      prices.set(priceId, await this.priceLabel(priceId));
+    }
+    return {
+      invoices: billed.map((t) => ({
+        id: t.id,
+        billedAt: t.billedAt.toISOString(),
+        description: (t.priceId ? prices.get(t.priceId) : null) ?? 'Stackroost',
+        amount: t.amount,
+        currency: t.currency,
+        status: t.status,
+      })),
+      card: billed.find((t) => t.card)?.card ?? null,
+    };
+  }
+
+  /** Invoice PDF link, only for a transaction billed to one of this account's customers. */
+  async invoicePdfUrl(accountId: string, transactionId: string): Promise<string> {
+    const customers = await this.uow.repos.customers.listByAccount(accountId);
+    const [mine] = await this.gateway.listBilledTransactions(
+      customers.map((c) => c.id),
+      1,
+      [transactionId],
+    );
+    if (!mine) throw AppError.notFound('Invoice');
+    return this.gateway.invoicePdfUrl(mine.id);
+  }
+
+  /** "Stackroost Max · monthly" for a catalogue price; null for one we don't sell. */
+  private async priceLabel(paddlePriceId: string): Promise<string | null> {
+    const price = await this.uow.repos.catalog.findPriceByPaddleId(paddlePriceId);
+    if (!price) return null;
+    return `Stackroost ${price.plan.name} · ${price.interval === 'year' ? 'yearly' : 'monthly'}`;
   }
 
   /** Subscription state for the website (from the mirror, no API call). */
@@ -172,7 +234,8 @@ export class BillingService {
 
   private async grantIfEntitled(tx: Repositories, accountId: string) {
     const account = await tx.accounts.findById(accountId);
-    if (account && (await this.entitlements.planFor(tx, accountId))) {
+    // A late webhook must never re-license (or email) a deleted account.
+    if (account && !account.deletedAt && (await this.entitlements.planFor(tx, accountId))) {
       await this.licenses.ensureIssued(tx, account.id, account.email);
     }
   }

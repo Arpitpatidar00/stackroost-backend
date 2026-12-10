@@ -1,5 +1,5 @@
-import { EventName, type EventEntity } from '@paddle/paddle-node-sdk';
-import type { BillingEvent } from '@/modules/billing/billing.gateway';
+import { EventName, type EventEntity, type Transaction } from '@paddle/paddle-node-sdk';
+import type { BilledTransaction, BillingEvent } from '@/modules/billing/billing.gateway';
 
 const date = (iso: string | null | undefined) => (iso ? new Date(iso) : null);
 
@@ -61,4 +61,39 @@ export function toBillingEvent(event: EventEntity): BillingEvent {
     default:
       return { ...base, kind: 'ignored' };
   }
+}
+
+const BILLED_STATUS = {
+  paid: 'paid',
+  completed: 'paid',
+  billed: 'due',
+  past_due: 'past_due',
+} as const;
+
+/** Transaction statuses that are an invoice (drafts, open checkouts and voids are not). */
+export const BILLED_TRANSACTION_STATUSES = Object.keys(
+  BILLED_STATUS,
+) as (keyof typeof BILLED_STATUS)[];
+
+/**
+ * Paddle transaction → BilledTransaction, or null when it is not an invoice
+ * the customer should see (not billed yet, no customer, no totals).
+ */
+export function toBilledTransaction(txn: Transaction): BilledTransaction | null {
+  const status = BILLED_STATUS[txn.status as keyof typeof BILLED_STATUS] as
+    BilledTransaction['status'] | undefined;
+  const totals = txn.details?.totals;
+  if (!status || !txn.customerId || !txn.billedAt || !totals) return null;
+  const captured = [...txn.payments].reverse().find((p) => p.methodDetails?.card);
+  const card = captured?.methodDetails?.card;
+  return {
+    id: txn.id,
+    customerId: txn.customerId,
+    status,
+    billedAt: new Date(txn.billedAt),
+    amount: totals.grandTotal,
+    currency: txn.currencyCode,
+    priceId: txn.items[0]?.price?.id ?? null,
+    card: card ? { brand: card.type, last4: card.last4 } : null,
+  };
 }

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createHarness, events, PRICES } from '../../../test/fakes/harness';
+import type { BilledTransaction } from './billing.gateway';
 
 let h: ReturnType<typeof createHarness>;
 beforeEach(async () => {
@@ -85,5 +86,61 @@ describe('summary', () => {
   it('no subscription → no plan (everything locked)', async () => {
     const a = await h.uow.repos.accounts.upsertByEmail('new@example.com');
     expect((await h.billing.summary(h.uow.repos, a.id)).plan).toBeNull();
+  });
+});
+
+describe('invoices', () => {
+  const txn = (id: string, customerId: string, over: Partial<BilledTransaction> = {}) => ({
+    id,
+    customerId,
+    status: 'paid' as const,
+    billedAt: new Date('2026-11-01T00:00:00Z'),
+    amount: '1900',
+    currency: 'USD',
+    priceId: PRICES.maxMonthly,
+    card: { brand: 'visa', last4: '4242' },
+    ...over,
+  });
+
+  it("lists only this account's invoices, newest first, labelled from the catalogue", async () => {
+    const buyer = await h.uow.repos.accounts.upsertByEmail('buyer@example.com');
+    await h.subscribe(buyer.id); // links ctm_1 to the buyer
+    h.gateway.transactions.push(
+      txn('txn_old', 'ctm_1', {
+        billedAt: new Date('2026-10-01T00:00:00Z'),
+        priceId: PRICES.proYearly,
+        card: null,
+      }),
+      txn('txn_new', 'ctm_1'),
+      txn('txn_theirs', 'ctm_someone_else'),
+      txn('txn_odd', 'ctm_1', { billedAt: new Date('2026-09-01T00:00:00Z'), priceId: null }),
+    );
+    const { invoices, card } = await h.billing.invoices(buyer.id);
+    expect(invoices.map((i) => [i.id, i.description])).toEqual([
+      ['txn_new', 'Stackroost MAX · monthly'],
+      ['txn_old', 'Stackroost PRO · yearly'],
+      ['txn_odd', 'Stackroost'],
+    ]);
+    expect(invoices[0]).toMatchObject({ amount: '1900', currency: 'USD', status: 'paid' });
+    expect(card).toEqual({ brand: 'visa', last4: '4242' });
+  });
+
+  it('no Paddle customer yet → no invoices and no card (and no Paddle filter on nothing)', async () => {
+    const a = await h.uow.repos.accounts.upsertByEmail('new@example.com');
+    expect(await h.billing.invoices(a.id)).toEqual({ invoices: [], card: null });
+  });
+
+  it("gives a PDF link only for the account's own invoice", async () => {
+    const buyer = await h.uow.repos.accounts.upsertByEmail('buyer@example.com');
+    await h.subscribe(buyer.id);
+    h.gateway.transactions.push(txn('txn_mine', 'ctm_1'), txn('txn_theirs', 'ctm_2'));
+    expect(await h.billing.invoicePdfUrl(buyer.id, 'txn_mine')).toBe(
+      'https://invoices.example/txn_mine.pdf',
+    );
+    await expect(h.billing.invoicePdfUrl(buyer.id, 'txn_theirs')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      status: 404,
+    });
+    expect(h.gateway.callsTo('invoicePdfUrl')).toEqual([['txn_mine']]);
   });
 });
