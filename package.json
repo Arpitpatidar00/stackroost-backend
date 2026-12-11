@@ -12,7 +12,7 @@
     "worker": "tsx --env-file=.env src/jobs/worker.ts",
     "build": "tsup",
     "start": "node dist/server.js",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p cloudflare/tsconfig.json",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
@@ -28,7 +28,9 @@
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "seed:plans": "tsx --env-file=.env scripts/seed-plans.ts",
     "start:worker": "node dist/worker.js",
-    "dev:paddle": "tsx --env-file=.env scripts/dev-paddle.ts"
+    "dev:paddle": "tsx --env-file=.env scripts/dev-paddle.ts",
+    "deploy:staging": "wrangler deploy --env staging",
+    "deploy:production": "wrangler deploy --env production"
   },
   "dependencies": {
     "@paddle/paddle-node-sdk": "^3.10.0",
@@ -62,6 +64,11 @@
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.72.1",
-    "vitest": "~4.0.18"
+    "vitest": "~4.0.18",
+    "wrangler": "^4.173.1"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2",
+    "effect": "^3.22.6"
   }
 }

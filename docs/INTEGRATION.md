@@ -94,13 +94,13 @@ Errors: `LICENSE_INVALID`, `LICENSE_REVOKED`, `DEVICE_LIMIT_REACHED` (409 → ac
 `UPDATE_REQUIRED` (426: activate/refresh from a build below the minimum; `details.minimumVersion`;
 keep the activation and show the update screen), `RATE_LIMITED`.
 
-## Admin panel (later — the API is ready)
+## Admin panel (stackroost-web `/admin`)
 
 Sign in with Google as an `ADMIN_EMAILS` account. Admin calls need a sign-in younger than 12 h
 (`401 REAUTH_REQUIRED` → send through Google sign-in again). Typical screens:
 
 - **Dashboard** — `GET /v1/admin/stats` → `{ accounts, subscriptionsByPlan, mrrMinor }`.
-- **Plans** — list/create/edit (`modules` from the app catalogue), add prices (creates them in Paddle),
+- **Plans** — list/create/edit (`modules`/`features` from `GET /v1/admin/catalogue`, the app's contract), add prices (creates them in Paddle),
   deactivate prices (stops new sales; existing subscribers unaffected).
 - **Coupons** — create (`percentage` 1–100 or `flat` + currency; `recurring` + `maxRecurringIntervals`;
   `usageLimit`; `expiresAt`; `planIds`), activate/deactivate.

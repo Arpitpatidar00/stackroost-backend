@@ -37,6 +37,7 @@ import { LicensesService } from '@/modules/licenses/licenses.service';
 import { systemClock, type Clock } from '@/shared/clock';
 import { Signer } from '@/shared/crypto/signed';
 import { createLogger, type Logger } from '@/shared/logger';
+import { underBase } from '@/shared/url';
 
 /** Infrastructure the services depend on — swapped wholesale in tests. */
 export interface Infrastructure {
@@ -149,17 +150,22 @@ export function buildContainer(env: Env, infra: Infrastructure) {
 
 export type Container = ReturnType<typeof buildContainer>;
 
-/** Production/development infrastructure from validated env. */
-export function createInfrastructure(env: Env): Infrastructure {
+/**
+ * Production/development infrastructure from validated env. The Cloudflare
+ * Worker passes its own request-scoped client (cloudflare/worker.ts).
+ */
+export function createInfrastructure(
+  env: Env,
+  prisma: PrismaClient = createPrisma(env.DATABASE_URL),
+): Infrastructure {
   const log = createLogger(env.LOG_LEVEL, env.NODE_ENV === 'development');
-  const prisma = createPrisma(env.DATABASE_URL);
   return {
     uow: new PrismaUnitOfWork(prisma),
     gateway: new PaddleGateway(env.PADDLE_API_KEY, env.PADDLE_ENV, env.PADDLE_WEBHOOK_SECRET),
     identity: new GoogleIdentityProvider(
       env.GOOGLE_CLIENT_ID,
       env.GOOGLE_CLIENT_SECRET,
-      new URL('/v1/auth/google/callback', env.API_URL).toString(),
+      underBase(env.API_URL, '/v1/auth/google/callback'),
     ),
     // Resend when configured (always in production: env.ts enforces it); logs locally.
     mailer: env.RESEND_API_KEY

@@ -58,6 +58,7 @@ describe('AccountService.deleteAccount', () => {
       email: anonymizedEmail(account.id),
       googleSub: null,
       name: null,
+      avatarUrl: null,
       role: 'user',
       deletedAt: h.clock.now(),
     });

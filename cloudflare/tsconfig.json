@@ -1,0 +1,13 @@
+{
+  // The Worker build: everything the backend typechecks, with the Prisma client
+  // swapped for its Workers build. wrangler bundles with these paths; tsc checks them.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": "..",
+    "paths": {
+      "@/generated/prisma/client": ["src/generated/prisma-worker/client.ts"],
+      "@/*": ["src/*"]
+    }
+  },
+  "include": ["../src", "."]
+}

@@ -1,8 +1,8 @@
 name: CI
+# Pull requests run it directly; deploy.yml runs it first on every push to staging/main.
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_call:
 
 jobs:
   check:
@@ -36,4 +36,5 @@ jobs:
         env:
           DATABASE_URL_TEST: postgresql://stackroost:stackroost@localhost:5432/stackroost
       - run: npm run build
+      - run: npx tsc -p cloudflare/tsconfig.json # the Cloudflare front Worker
       - run: npm audit --omit=dev --audit-level=high

@@ -15,3 +15,8 @@ console.log(
 console.log(
   `LICENSE_SIGNING_PUBLIC_KEY="${oneLine(publicKey.export({ format: 'pem', type: 'spki' }).toString())}"`,
 );
+// The desktop app embeds the raw 32-byte key (base64url): RELEASE_PUBLIC_KEY in
+// src-tauri/src/services/license/mod.rs, or the STAGING_LICENSE_PUBLIC_KEY repo
+// variable for staging QA builds. Printed as a comment so the output pastes into .env as is.
+const jwk = publicKey.export({ format: 'jwk' });
+console.log(`# desktop app public key (raw base64url): ${jwk.x ?? ''}`);

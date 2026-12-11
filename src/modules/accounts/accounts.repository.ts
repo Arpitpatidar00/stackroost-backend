@@ -9,6 +9,7 @@ export interface GoogleIdentityUpsert {
   googleSub: string;
   email: string;
   name: string | null;
+  avatarUrl: string | null;
   /** Bootstrap admins (ADMIN_EMAILS) are promoted; nobody is demoted here. */
   promoteToAdmin: boolean;
   now: Date;
@@ -51,12 +52,14 @@ export class PrismaAccountsRepository implements AccountsRepository {
     googleSub,
     email,
     name,
+    avatarUrl,
     promoteToAdmin,
     now,
   }: GoogleIdentityUpsert) {
     const login = {
       email,
       name,
+      avatarUrl,
       lastLoginAt: now,
       ...(promoteToAdmin && { role: 'admin' as const }),
     };
@@ -114,6 +117,7 @@ export class PrismaAccountsRepository implements AccountsRepository {
         email: anonymizedEmail(id),
         googleSub: null,
         name: null,
+        avatarUrl: null,
         role: 'user',
         deletedAt: now,
       },

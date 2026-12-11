@@ -1,0 +1,52 @@
+// Cloudflare deployment of the API: the Express app runs inside a Worker (cloudflare/worker.ts),
+// so it fits the Workers free plan. Deploy with `wrangler deploy --env staging|production` —
+// CI does this (.github/workflows/deploy.yml).
+// Secrets (DATABASE_URL, SESSION_SECRET, Paddle, Google, Resend, licence keys) are NOT here:
+// CI uploads them from the GitHub environment of the same name (scripts/cloudflare-secrets.ts).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "stackroost-api-dev",
+  "main": "cloudflare/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Same sources, with the Workers build of the Prisma client (see that file).
+  "tsconfig": "./cloudflare/tsconfig.json",
+  "observability": { "enabled": true },
+
+  "env": {
+    "staging": {
+      "name": "stackroost-api-staging",
+      "workers_dev": true,
+      "observability": { "enabled": true },
+      "vars": {
+        "NODE_ENV": "production",
+        "LOG_LEVEL": "info",
+        // The browser reaches the API through the website (/api): first-party session cookie.
+        "API_URL": "https://stackroost-web-staging.arpitpatidarappi01.workers.dev/api",
+        "WEBSITE_URL": "https://stackroost-web-staging.arpitpatidarappi01.workers.dev",
+        "PADDLE_ENV": "sandbox",
+        "MAIL_FROM": "Stackroost Staging <onboarding@resend.dev>",
+      },
+      // Supabase through Hyperdrive (no query cache: sessions and licences must read fresh).
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "2d5e9e1b16214072871cf0396add8f30" }],
+      // Background jobs (emails, downgrades, purges): see dueJobs in cloudflare/proxy.ts.
+      "triggers": { "crons": ["* * * * *"] },
+    },
+
+    "production": {
+      "name": "stackroost-api",
+      "workers_dev": true,
+      "observability": { "enabled": true },
+      "vars": {
+        "NODE_ENV": "production",
+        "LOG_LEVEL": "info",
+        "API_URL": "https://stackroost-web.arpitpatidarappi01.workers.dev/api",
+        "WEBSITE_URL": "https://stackroost-web.arpitpatidarappi01.workers.dev",
+        "PADDLE_ENV": "production",
+        "MAIL_FROM": "Stackroost <onboarding@resend.dev>",
+      },
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "3aa22dba5280496f8c5e4990c2af228d" }],
+      "triggers": { "crons": ["* * * * *"] },
+    },
+  },
+}

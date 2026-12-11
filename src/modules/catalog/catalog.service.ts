@@ -1,5 +1,6 @@
 import type { UnitOfWork } from '@/db/unitOfWork';
 import { isUniqueViolation } from '@/db/prisma';
+import { FEATURE_IDS, MODULE_IDS } from '@/domain/catalog/modules';
 import type { AuditService, Actor } from '@/modules/audit/audit.service';
 import type { CatalogGateway } from '@/modules/billing/billing.gateway';
 import { AppError } from '@/shared/errors/AppError';
@@ -55,6 +56,15 @@ export class CatalogService {
 
   listPlans() {
     return this.uow.repos.catalog.listPlans({ activeOnly: false });
+  }
+
+  /**
+   * Admin: the module and feature ids a plan may grant — the desktop app's
+   * contract, so the admin panel composes plans from the same list the API
+   * validates against (never a copy of it).
+   */
+  appContract() {
+    return { modules: [...MODULE_IDS], features: [...FEATURE_IDS] };
   }
 
   async createPlan(actor: Actor, input: PlanInput) {

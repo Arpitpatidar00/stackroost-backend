@@ -78,6 +78,9 @@ export class AdminController {
   };
 
   // ---- plans & prices ----
+  catalogue = (_req: Request, res: Response) => {
+    ok(res, this.catalog.appContract());
+  };
   listPlans = async (_req: Request, res: Response) => {
     ok(res, await this.catalog.listPlans());
   };
