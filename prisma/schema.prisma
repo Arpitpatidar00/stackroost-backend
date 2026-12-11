@@ -8,6 +8,14 @@ generator client {
   output   = "../src/generated/prisma"
 }
 
+// Same client for the Cloudflare Worker (cloudflare/worker.ts): loads the query
+// compiler as a Workers wasm module, which workerd allows (runtime compile it doesn't).
+generator workerClient {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma-worker"
+  runtime  = "cloudflare"
+}
+
 datasource db {
   provider = "postgresql"
 }

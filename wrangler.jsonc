@@ -1,91 +1,52 @@
-// Cloudflare deployment of the API (cloudflare/worker.ts fronts the Docker image in Containers).
-// Deploy with `wrangler deploy --env staging|production` — CI does this (.github/workflows/deploy.yml).
+// Cloudflare deployment of the API: the Express app runs inside a Worker (cloudflare/worker.ts),
+// so it fits the Workers free plan. Deploy with `wrangler deploy --env staging|production` —
+// CI does this (.github/workflows/deploy.yml).
 // Secrets (DATABASE_URL, SESSION_SECRET, Paddle, Google, Resend, licence keys) are NOT here:
-// CI uploads them from the GitHub environment of the same name (scripts/cloudflare-secrets.mjs).
+// CI uploads them from the GitHub environment of the same name (scripts/cloudflare-secrets.ts).
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "stackroost-api-dev",
   "main": "cloudflare/worker.ts",
   "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Same sources, with the Workers build of the Prisma client (see that file).
+  "tsconfig": "./cloudflare/tsconfig.json",
   "observability": { "enabled": true },
 
   "env": {
     "staging": {
       "name": "stackroost-api-staging",
-      "routes": [{ "pattern": "api-staging.stackroost.dev", "custom_domain": true }],
-      "workers_dev": false,
+      "workers_dev": true,
       "observability": { "enabled": true },
       "vars": {
         "NODE_ENV": "production",
         "LOG_LEVEL": "info",
-        "API_URL": "https://api-staging.stackroost.dev",
-        "WEBSITE_URL": "https://staging.stackroost.dev",
+        // The browser reaches the API through the website (/api): first-party session cookie.
+        "API_URL": "https://stackroost-web-staging.WORKERS_SUBDOMAIN.workers.dev/api",
+        "WEBSITE_URL": "https://stackroost-web-staging.WORKERS_SUBDOMAIN.workers.dev",
         "PADDLE_ENV": "sandbox",
-        "MAIL_FROM": "Stackroost Staging <hello@stackroost.dev>",
-        "API_INSTANCES": "1",
+        "MAIL_FROM": "Stackroost Staging <onboarding@resend.dev>",
       },
-      "containers": [
-        {
-          "class_name": "ApiContainer",
-          "image": "./Dockerfile",
-          "instance_type": "basic",
-          "max_instances": 2,
-        },
-        {
-          "class_name": "JobsContainer",
-          "image": "./Dockerfile",
-          "instance_type": "basic",
-          "max_instances": 1,
-        },
-      ],
-      "durable_objects": {
-        "bindings": [
-          { "name": "API", "class_name": "ApiContainer" },
-          { "name": "JOBS", "class_name": "JobsContainer" },
-        ],
-      },
-      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ApiContainer", "JobsContainer"] }],
-      "triggers": { "crons": ["*/5 * * * *"] },
+      // Supabase through Hyperdrive (no query cache: sessions and licences must read fresh).
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "HYPERDRIVE_STAGING_ID" }],
+      // Background jobs (emails, downgrades, purges): see dueJobs in cloudflare/proxy.ts.
+      "triggers": { "crons": ["* * * * *"] },
     },
 
     "production": {
       "name": "stackroost-api",
-      "routes": [{ "pattern": "api.stackroost.dev", "custom_domain": true }],
-      "workers_dev": false,
+      "workers_dev": true,
       "observability": { "enabled": true },
       "vars": {
         "NODE_ENV": "production",
         "LOG_LEVEL": "info",
-        "API_URL": "https://api.stackroost.dev",
-        "WEBSITE_URL": "https://stackroost.dev",
+        "API_URL": "https://stackroost-web.WORKERS_SUBDOMAIN.workers.dev/api",
+        "WEBSITE_URL": "https://stackroost-web.WORKERS_SUBDOMAIN.workers.dev",
         "PADDLE_ENV": "production",
-        "MAIL_FROM": "Stackroost <hello@stackroost.dev>",
-        "API_INSTANCES": "2",
+        "MAIL_FROM": "Stackroost <onboarding@resend.dev>",
       },
-      "containers": [
-        {
-          "class_name": "ApiContainer",
-          "image": "./Dockerfile",
-          "instance_type": "standard-1",
-          "max_instances": 4,
-          // Roll a new image out in two halves: a bad build never takes every instance at once.
-          "rollout_step_percentage": 50,
-        },
-        {
-          "class_name": "JobsContainer",
-          "image": "./Dockerfile",
-          "instance_type": "basic",
-          "max_instances": 1,
-        },
-      ],
-      "durable_objects": {
-        "bindings": [
-          { "name": "API", "class_name": "ApiContainer" },
-          { "name": "JOBS", "class_name": "JobsContainer" },
-        ],
-      },
-      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ApiContainer", "JobsContainer"] }],
-      "triggers": { "crons": ["*/5 * * * *"] },
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "HYPERDRIVE_PRODUCTION_ID" }],
+      "triggers": { "crons": ["* * * * *"] },
     },
   },
 }

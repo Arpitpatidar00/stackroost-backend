@@ -1,19 +1,13 @@
 {
+  // The Worker build: everything the backend typechecks, with the Prisma client
+  // swapped for its Workers build. wrangler bundles with these paths; tsc checks them.
+  "extends": "../tsconfig.json",
   "compilerOptions": {
-    "target": "ES2023",
-    "lib": ["ES2023"],
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "types": ["@cloudflare/workers-types"],
-    "strict": true,
-    "noUncheckedIndexedAccess": true,
-    "noImplicitOverride": true,
-    "noUnusedLocals": true,
-    "noUnusedParameters": true,
-    "verbatimModuleSyntax": true,
-    "isolatedModules": true,
-    "skipLibCheck": true,
-    "noEmit": true
+    "baseUrl": "..",
+    "paths": {
+      "@/generated/prisma/client": ["src/generated/prisma-worker/client.ts"],
+      "@/*": ["src/*"]
+    }
   },
-  "include": ["worker.ts", "proxy.ts"]
+  "include": ["../src", "."]
 }

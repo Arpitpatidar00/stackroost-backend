@@ -1,78 +1,119 @@
 /**
- * Cloudflare entry point. The backend itself is unchanged: the same Docker
- * image runs in Cloudflare Containers, twice:
+ * Cloudflare Workers entry (free plan: no containers). The Express app runs
+ * inside the Worker through workerd's node:http bridge (`httpServerHandler`),
+ * unchanged; the Docker image (src/server.ts + src/jobs/worker.ts) stays the
+ * way to run it anywhere else.
  *
- * - ApiContainer  — `node dist/server.js`, API_INSTANCES instances; this
- *   Worker forwards every request to one of them.
- * - JobsContainer — `node dist/worker.js`, exactly one instance (emails,
- *   scheduled downgrades, purges). It never idles out; the cron re-starts it
- *   if it stopped (deploy, crash).
+ * Two Workers rules shape this file:
+ * - I/O objects (database sockets) can't be shared between requests, so every
+ *   request — and every cron run — gets its own Prisma client. The services
+ *   are built once and reach that client through `scopedPrisma`.
+ * - There is no long-running process, so the job worker's loop becomes a cron
+ *   (every minute, see dueJobs) plus an outbox run after every write, which
+ *   sends sign-in emails right away instead of on the next minute.
  *
- * The cron also keeps every API instance warm: Paddle wants a webhook answer
- * within 5 s, which a cold container start can miss.
+ * `@/generated/prisma/client` resolves to the Workers build of the client here
+ * (cloudflare/tsconfig.json paths, which wrangler bundles with).
  */
-import { Container, getContainer } from '@cloudflare/containers';
-import { API_PORT, containerEnv, forwardedHeaders, instanceCount } from './proxy';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { httpServerHandler } from 'cloudflare:node';
+import express from 'express';
+import { createApp } from '@/app';
+import { loadEnv, type Env } from '@/config/env';
+import { buildContainer, createInfrastructure, type Container } from '@/container';
+import { createPrisma } from '@/db/prisma';
+import type { PrismaClient } from '@/generated/prisma/client';
+import { OutboxWorker } from '@/jobs/outbox.worker';
+import { purgeRateLimitBuckets } from '@/middleware/rateLimit.store';
+import { API_PORT, dueJobs, forwardedHeaders, workerEnv, type JobName } from './proxy';
 
-interface Env {
-  API: DurableObjectNamespace<ApiContainer>;
-  JOBS: DurableObjectNamespace<JobsContainer>;
-  API_INSTANCES?: string;
-  [key: string]: unknown;
+interface ExecutionContext {
+  waitUntil(promise: Promise<unknown>): void;
+}
+interface ScheduledController {
+  scheduledTime: number;
+}
+type Bindings = Record<string, unknown>;
+
+const scope = new AsyncLocalStorage<PrismaClient>();
+
+/** The PrismaClient the services hold: forwards every call to the current scope's client. */
+const scopedPrisma = new Proxy({} as PrismaClient, {
+  get(_target, prop) {
+    const client = scope.getStore();
+    if (!client) throw new Error('database used outside a request or job scope');
+    const value: unknown = Reflect.get(client, prop, client);
+    return typeof value === 'function'
+      ? (value as (...args: unknown[]) => unknown).bind(client)
+      : value;
+  },
+});
+
+interface Booted {
+  env: Env;
+  c: Container;
+}
+let booted: Booted | null = null;
+
+/** Builds the app once per isolate, from the first request's bindings. */
+function boot(bindings: Bindings): Booted {
+  if (booted) return booted;
+  const env = loadEnv(workerEnv(bindings));
+  const c = buildContainer(env, createInfrastructure(env, scopedPrisma));
+  const server = express();
+  server.disable('x-powered-by');
+  server.use((_req, res, next) => {
+    const client = createPrisma(env.DATABASE_URL);
+    res.on('close', () => void client.$disconnect());
+    scope.run(client, next);
+  });
+  server.use(createApp(c));
+  server.listen(API_PORT);
+  booted = { env, c };
+  return booted;
 }
 
-/** The Durable Object state type the Container base class expects. */
-type State = ConstructorParameters<typeof Container>[0];
-
-export class ApiContainer extends Container<Env> {
-  override defaultPort = API_PORT;
-  override sleepAfter = '30m';
-  override pingEndpoint = 'localhost/health/live';
-
-  constructor(ctx: State, env: Env) {
-    super(ctx, env);
-    this.envVars = containerEnv(env);
+/** Runs background jobs in their own database scope; a failing job never stops the others. */
+async function runJobs({ env, c }: Booted, jobs: readonly JobName[]): Promise<void> {
+  const client = createPrisma(env.DATABASE_URL);
+  const { infra, services } = c;
+  const outbox = new OutboxWorker(infra.uow, infra.mailer, infra.clock, infra.log);
+  const run: Record<JobName, () => Promise<unknown>> = {
+    outbox: () => outbox.runOnce(),
+    downgrades: () => services.subscriptions.applyDueDowngrades(),
+    sessions: () => services.auth.purgeExpiredSessions(),
+    rateLimits: () => purgeRateLimitBuckets(scopedPrisma),
+  };
+  try {
+    await scope.run(client, async () => {
+      for (const job of jobs) {
+        try {
+          const result = await run[job]();
+          if (result) infra.log.info({ job, result }, 'job ran');
+        } catch (err) {
+          infra.log.error({ err, job }, 'job failed');
+        }
+      }
+    });
+  } finally {
+    await client.$disconnect();
   }
 }
 
-export class JobsContainer extends Container<Env> {
-  override entrypoint = ['node', 'dist/worker.js'];
-
-  constructor(ctx: State, env: Env) {
-    super(ctx, env);
-    this.envVars = containerEnv(env);
-  }
-
-  /** Background work must keep running with no requests: never stop on idle. */
-  override async onActivityExpired(): Promise<void> {
-    await Promise.resolve();
-  }
-
-  /** Called by the cron: start the worker if it isn't running. */
-  async ensureRunning(): Promise<string> {
-    const state = await this.getState();
-    if (state.status === 'running' || state.status === 'healthy') return state.status;
-    await this.start();
-    return 'started';
-  }
-}
-
-const apiInstance = (env: Env, index: number) => getContainer(env.API, `api-${String(index)}`);
+const READ_ONLY = new Set(['GET', 'HEAD', 'OPTIONS']);
+const handler = httpServerHandler({ port: API_PORT });
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    // Same names as the cron warms (api-0 … api-N-1); rate limits live in Postgres, so any instance will do.
-    const index = Math.floor(Math.random() * instanceCount(env.API_INSTANCES));
-    return apiInstance(env, index).fetch(
-      new Request(request, { headers: forwardedHeaders(request.headers) }),
-    );
+  async fetch(request: Request, bindings: Bindings, ctx: ExecutionContext): Promise<Response> {
+    const app = boot(bindings);
+    const forwarded = new Request(request, { headers: forwardedHeaders(request.headers) });
+    const response = await handler.fetch(forwarded, bindings, ctx);
+    // A write may have queued an email (sign-in link, licence key): send it now.
+    if (!READ_ONLY.has(request.method)) ctx.waitUntil(runJobs(app, ['outbox']));
+    return response;
   },
 
-  scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    const jobs = getContainer(env.JOBS, 'jobs').ensureRunning();
-    const warm = Array.from({ length: instanceCount(env.API_INSTANCES) }, (_, i) =>
-      apiInstance(env, i).fetch(new Request('https://api.internal/health/live')),
-    );
-    ctx.waitUntil(Promise.allSettled([jobs, ...warm]));
+  scheduled(controller: ScheduledController, bindings: Bindings, ctx: ExecutionContext): void {
+    ctx.waitUntil(runJobs(boot(bindings), dueJobs(new Date(controller.scheduledTime))));
   },
-} satisfies ExportedHandler<Env>;
+};

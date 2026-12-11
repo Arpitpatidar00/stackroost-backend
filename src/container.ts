@@ -149,10 +149,15 @@ export function buildContainer(env: Env, infra: Infrastructure) {
 
 export type Container = ReturnType<typeof buildContainer>;
 
-/** Production/development infrastructure from validated env. */
-export function createInfrastructure(env: Env): Infrastructure {
+/**
+ * Production/development infrastructure from validated env. The Cloudflare
+ * Worker passes its own request-scoped client (cloudflare/worker.ts).
+ */
+export function createInfrastructure(
+  env: Env,
+  prisma: PrismaClient = createPrisma(env.DATABASE_URL),
+): Infrastructure {
   const log = createLogger(env.LOG_LEVEL, env.NODE_ENV === 'development');
-  const prisma = createPrisma(env.DATABASE_URL);
   return {
     uow: new PrismaUnitOfWork(prisma),
     gateway: new PaddleGateway(env.PADDLE_API_KEY, env.PADDLE_ENV, env.PADDLE_WEBHOOK_SECRET),

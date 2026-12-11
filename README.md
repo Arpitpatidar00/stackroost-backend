@@ -87,8 +87,9 @@ See [docs/INTEGRATION.md](docs/INTEGRATION.md) (website + app contracts) and
 
 ## Deploying
 
-Cloudflare Containers + Neon Postgres, two environments: push to `staging` → staging,
-push to `main` → production (CI → migrations → deploy → smoke test). Setup, secrets and
+Cloudflare Workers (free plan; the Express app runs in the Worker) + Supabase Postgres through
+Hyperdrive, two environments: push to `staging` → staging, push to `main` → production
+(CI → migrations → deploy → smoke test). Setup, secrets and
 operations: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Tooling note

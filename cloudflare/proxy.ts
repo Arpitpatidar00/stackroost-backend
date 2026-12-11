@@ -1,10 +1,10 @@
 /**
- * Pure helpers for the Cloudflare front Worker (no Workers APIs, so they are
+ * Pure helpers for the Cloudflare Worker (no Workers APIs, so they are
  * unit-tested under Node like the rest of the backend).
  */
 
-/** Every variable the backend reads (src/config/env.ts). Only these reach the container. */
-export const CONTAINER_ENV_KEYS = [
+/** Every variable the backend reads (src/config/env.ts). Only these reach loadEnv. */
+export const ENV_KEYS = [
   'NODE_ENV',
   'LOG_LEVEL',
   'TRUST_PROXY_HOPS',
@@ -35,27 +35,35 @@ export const CONTAINER_ENV_KEYS = [
   'RESEND_API_KEY',
 ] as const;
 
-/** The port the API listens on inside the container (Dockerfile EXPOSE). */
+/** The port Express listens on inside the Worker (workerd's node:http bridge). */
 export const API_PORT = 4000;
 
 /**
- * Worker bindings (vars + secrets) → the container's environment: known keys
+ * Worker bindings (vars + secrets) → the backend's environment: known keys
  * only, non-empty strings only, plus the fixed port and proxy depth.
+ *
+ * Deployed, the database is reached through Hyperdrive (the `HYPERDRIVE`
+ * binding): it holds the TLS connection to Supabase, which a Worker can't
+ * verify itself, and pools it. Its connection string wins over DATABASE_URL.
  */
-export function containerEnv(bindings: Record<string, unknown>): Record<string, string> {
+export function workerEnv(bindings: Record<string, unknown>): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const key of CONTAINER_ENV_KEYS) {
+  for (const key of ENV_KEYS) {
     const value = bindings[key];
     if (typeof value === 'string' && value !== '') out[key] = value;
   }
+  const hyperdrive = bindings.HYPERDRIVE as { connectionString?: unknown } | undefined;
+  if (typeof hyperdrive?.connectionString === 'string') {
+    out.DATABASE_URL = hyperdrive.connectionString;
+  }
   out.PORT = String(API_PORT);
-  // This Worker is the only hop in front of Express (see forwardedHeaders).
+  // The Worker is the only hop in front of Express (see forwardedHeaders).
   out.TRUST_PROXY_HOPS = '1';
   return out;
 }
 
 /**
- * Headers for the request we forward to the container. The client's IP comes
+ * Headers for the request handed to Express. The client's IP comes
  * from Cloudflare (`CF-Connecting-IP`, which clients cannot set) and REPLACES
  * any X-Forwarded-For they sent: Express trusts exactly one hop
  * (TRUST_PROXY_HOPS=1), so a spoofed header must never reach it. Rate limits
@@ -72,8 +80,19 @@ export function forwardedHeaders(incoming: Headers): Headers {
   return headers;
 }
 
-/** `API_INSTANCES` var → a sane instance count (1–10). */
-export function instanceCount(raw: unknown): number {
-  const n = Number(raw);
-  return Number.isInteger(n) && n >= 1 && n <= 10 ? n : 1;
+export type JobName = 'outbox' | 'downgrades' | 'sessions' | 'rateLimits';
+
+/**
+ * Which background jobs a once-a-minute cron run does (the Docker worker's
+ * cadence, src/jobs/worker.ts, rounded to cron minutes): emails every minute
+ * (and right after every write, see worker.ts), downgrades every 5 minutes,
+ * rate-limit purge every 10, session purge hourly.
+ */
+export function dueJobs(at: Date): JobName[] {
+  const minute = at.getUTCMinutes();
+  const jobs: JobName[] = ['outbox'];
+  if (minute % 5 === 0) jobs.push('downgrades');
+  if (minute % 10 === 0) jobs.push('rateLimits');
+  if (minute === 0) jobs.push('sessions');
+  return jobs;
 }

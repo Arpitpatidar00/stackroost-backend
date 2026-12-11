@@ -4,12 +4,14 @@
  * so code and secrets go live as one version. Fails, naming the keys, when a
  * required one is missing — never deploys a half-configured API.
  *
+ * DATABASE_URL is not among them: the Worker reaches the database through its
+ * Hyperdrive binding (wrangler.jsonc). CI uses DATABASE_URL only for migrations.
+ *
  *   tsx scripts/cloudflare-secrets.ts <out.json>
  */
 import { writeFileSync } from 'node:fs';
 
 const REQUIRED = [
-  'DATABASE_URL',
   'SESSION_SECRET',
   'ADMIN_EMAILS',
   'GOOGLE_CLIENT_ID',

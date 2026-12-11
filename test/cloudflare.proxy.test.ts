@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadEnv } from '@/config/env';
-import {
-  CONTAINER_ENV_KEYS,
-  containerEnv,
-  forwardedHeaders,
-  instanceCount,
-} from '../cloudflare/proxy';
+import { dueJobs, ENV_KEYS, forwardedHeaders, workerEnv } from '../cloudflare/proxy';
 
 describe('forwarded headers', () => {
   it('replaces a client-sent X-Forwarded-For with the IP Cloudflare saw', () => {
@@ -31,9 +26,9 @@ describe('forwarded headers', () => {
   });
 });
 
-describe('container environment', () => {
+describe('worker environment', () => {
   it('passes only the backend variables, non-empty, with the fixed port and one proxy hop', () => {
-    const env = containerEnv({
+    const env = workerEnv({
       API: {},
       DATABASE_URL: 'postgresql://u:p@db/x',
       RESEND_API_KEY: '',
@@ -45,6 +40,14 @@ describe('container environment', () => {
       PORT: '4000',
       TRUST_PROXY_HOPS: '1',
     });
+  });
+
+  it('takes the database from the Hyperdrive binding when there is one', () => {
+    const env = workerEnv({
+      DATABASE_URL: 'postgresql://u:p@db/x',
+      HYPERDRIVE: { connectionString: 'postgresql://u:p@abc.hyperdrive.local:5432/postgres' },
+    });
+    expect(env.DATABASE_URL).toBe('postgresql://u:p@abc.hyperdrive.local:5432/postgres');
   });
 
   it('covers every variable the backend reads', () => {
@@ -63,17 +66,27 @@ describe('container environment', () => {
       LICENSE_SIGNING_PUBLIC_KEY: 'k',
       RESEND_API_KEY: 're_x',
     };
-    // A staging-shaped config survives the trip into the container and still validates.
-    const env = loadEnv(containerEnv(source));
+    // A staging-shaped config survives the trip from Worker bindings and still validates.
+    const env = loadEnv(workerEnv(source));
     expect(env.TRUST_PROXY_HOPS).toBe(1);
     expect(env.PADDLE_WEBHOOK_IP_ALLOWLIST).toBe(true);
-    for (const key of Object.keys(source)) expect(CONTAINER_ENV_KEYS).toContain(key);
+    for (const key of Object.keys(source)) expect(ENV_KEYS).toContain(key);
+  });
+});
+
+describe('cron jobs', () => {
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 11, 10, minute));
+
+  it('sends emails every minute and nothing else off the marks', () => {
+    expect(dueJobs(at(7))).toEqual(['outbox']);
   });
 
-  it('instance count falls back to 1 on nonsense', () => {
-    expect(instanceCount('3')).toBe(3);
-    expect(instanceCount(undefined)).toBe(1);
-    expect(instanceCount('0')).toBe(1);
-    expect(instanceCount('99')).toBe(1);
+  it('applies downgrades every 5 minutes and purges rate limits every 10', () => {
+    expect(dueJobs(at(5))).toEqual(['outbox', 'downgrades']);
+    expect(dueJobs(at(30))).toEqual(['outbox', 'downgrades', 'rateLimits']);
+  });
+
+  it('purges expired sessions on the hour', () => {
+    expect(dueJobs(at(0))).toEqual(['outbox', 'downgrades', 'rateLimits', 'sessions']);
   });
 });

@@ -1,61 +1,90 @@
-# Deployment — Cloudflare (staging + production)
+# Deployment — Cloudflare Workers, free plan (staging + production)
 
 ## Shape
 
 ```
-https://api.stackroost.dev ──► Worker `stackroost-api` (cloudflare/worker.ts)
-                                 ├─► ApiContainer  × API_INSTANCES   node dist/server.js  (same Docker image)
-                                 └─► JobsContainer × 1               node dist/worker.js  (emails, downgrades, purges)
-                                          │
-                                          └──► Neon Postgres (outside Cloudflare)
+browser ──► https://stackroost-web.<sub>.workers.dev        (website Worker: static pages)
+              └─ /api/* ──service binding──►┐
+desktop app, Paddle webhooks ──────────────►  Worker `stackroost-api` (cloudflare/worker.ts)
+                                              Express app (src/app.ts) on workerd's node:http
+                                              cron every minute: emails, downgrades, purges
+                                                 │
+                                                 └──► Hyperdrive ──► Supabase Postgres
 ```
 
-- The backend code is unchanged: `wrangler deploy` builds the existing `Dockerfile` and runs it in
-  Cloudflare Containers. The Worker only forwards requests.
-- **Client IP:** the Worker replaces `X-Forwarded-For` with `CF-Connecting-IP`, and the container runs
-  with `TRUST_PROXY_HOPS=1`. Rate limits and the Paddle webhook IP allowlist depend on this
-  (`cloudflare/proxy.ts`, tested in `test/cloudflare.proxy.test.ts`).
-- **Cron, every 5 min:** re-starts the jobs container if it stopped, and keeps the API instances
-  warm, because Paddle wants a webhook answer within 5 s.
+- **The backend code is unchanged.** `cloudflare/worker.ts` runs the same Express app inside the
+  Worker (`httpServerHandler`, `nodejs_compat`). The Docker image (`src/server.ts` +
+  `src/jobs/worker.ts`) still runs the backend anywhere else.
+- **Database:** each request (and each cron run) gets its own Prisma client, because a Worker
+  can't share sockets between requests. Services reach it through `scopedPrisma`. The Worker
+  builds the Prisma client with `runtime = "cloudflare"` (the `workerClient` generator; swapped in
+  by `cloudflare/tsconfig.json` paths). Connections go through **Hyperdrive**: it holds the TLS
+  connection to Supabase, which a Worker can't verify itself, and pools it. Hyperdrive's query
+  cache is **off**, because sessions and licences must read fresh.
+- **Background jobs:** a cron runs every minute (`dueJobs` in `cloudflare/proxy.ts`): emails every
+  minute, downgrades every 5, rate-limit purge every 10, session purge hourly. Every write request
+  also runs the outbox right after its response, so sign-in links go out immediately.
+- **Client IP:** the Worker replaces `X-Forwarded-For` with `CF-Connecting-IP`, and Express trusts
+  exactly one hop. Rate limits and the Paddle webhook IP allowlist depend on this.
+- **Website and API on one origin:** on `*.workers.dev` every subdomain is a separate site, so the
+  API's `SameSite=Lax` session cookie only works if the browser sees the website's own origin. The
+  website Worker forwards `/api/*` to the API (stackroost-web `worker/index.ts`). That is why
+  `API_URL` (used for the Google callback) is the website's URL + `/api`. The desktop app and Paddle
+  call the API Worker's own URL.
 
-|               | staging                      | production                                 |
-| ------------- | ---------------------------- | ------------------------------------------ |
-| Branch        | `staging`                    | `main`                                     |
-| API           | `api-staging.stackroost.dev` | `api.stackroost.dev`                       |
-| Website       | `staging.stackroost.dev`     | `stackroost.dev`, `www.stackroost.dev`     |
-| Paddle        | sandbox                      | live                                       |
-| Database      | Neon branch `staging`        | Neon branch `main`                         |
-| API instances | 1 × basic                    | 2 × standard-1 (rolled out 50 % at a time) |
+|            | staging                                    | production                         |
+| ---------- | ------------------------------------------ | ---------------------------------- |
+| Branch     | `staging`                                  | `main`                             |
+| API Worker | `stackroost-api-staging.<sub>.workers.dev` | `stackroost-api.<sub>.workers.dev` |
+| Website    | `stackroost-web-staging.<sub>.workers.dev` | `stackroost-web.<sub>.workers.dev` |
+| Paddle     | sandbox                                    | live                               |
+| Database   | Supabase project for staging               | Supabase project for production    |
+
+`<sub>` is the account's workers.dev subdomain. With a domain on Cloudflare, add `routes` with
+`custom_domain: true` in both `wrangler.jsonc` files (free on the Workers free plan) and update the
+URLs.
+
+## Free-plan limits that matter
+
+- 100,000 Worker requests a day (website pages are static assets and don't count), with 10 ms of
+  CPU per request. Database waits don't count toward the CPU limit.
+- Hyperdrive: 100,000 database queries a day.
+- 5 cron triggers per account (this uses 2).
+- Supabase free projects pause after a week without traffic, so staging may need a wake-up in the
+  Supabase dashboard.
+- Resend free: 100 emails a day. Without a verified domain, it only delivers to your own address.
+  That's enough for staging, but customers need a domain.
 
 ## Pipeline (`.github/workflows/deploy.yml`)
 
-1. A pull request runs CI: typecheck, lint, format, unit tests, integration tests on Postgres, build,
-   Worker typecheck, and a dependency audit.
-2. A push to `staging` or `main` runs CI, then **migrate** (`prisma migrate deploy`), then **deploy**
-   (Worker + image + secrets as one version), then a **smoke test** of `/health/ready`, `/v1/plans`
-   and `/v1/app/version-policy`.
+1. A pull request runs CI: typecheck (Node build and Worker build), lint, format, unit tests,
+   integration tests on Postgres, build, and a dependency audit.
+2. A push to `staging` or `main` runs CI, then **migrate** (`prisma migrate deploy`), then
+   **deploy** (Worker + secrets as one version), then a **smoke test** of `/health/ready`,
+   `/v1/plans` and `/v1/app/version-policy`.
 3. Production runs in the GitHub `production` environment. Give it required reviewers so a merge to
    `main` waits for an approval.
 
-Promote by merging `staging` → `main`. Hotfix: branch from `main`, PR into `main`, then merge `main`
-back into `staging`.
+Deploy the backend before the website: the website's service binding needs the API Worker to
+exist. Promote by merging `staging` → `main`.
 
 ## One-time setup
 
-### Cloudflare
+### Cloudflare (free)
 
-1. Workers **Paid** plan (Containers need it). `stackroost.dev` is already a zone in the account.
-2. API token (My Profile → API Tokens): start from the **Edit Cloudflare Workers** template, add
-   **Account → Containers: Edit**, and limit it to this account and the `stackroost.dev` zone. If
-   the first deploy fails to attach a custom domain, also add **Zone → DNS: Edit**.
+1. API token (My Profile → API Tokens → Create Token): the **Edit Cloudflare Workers** template,
+   plus **Account → Hyperdrive: Edit**.
+2. Hyperdrive config per environment, from Supabase's **session pooler** URL (port 5432), cache
+   off:
+   `npx wrangler hyperdrive create stackroost-staging --connection-string="postgresql://…:5432/postgres" --caching-disabled`.
+   Put the returned ids in `wrangler.jsonc` (`hyperdrive[].id`).
 3. In both GitHub repos (backend and website) → Settings → Secrets → Actions, add repository
    secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 
-### Neon
+### Supabase
 
-One project with two branches, `main` (production) and `staging`. For each branch, copy the
-**direct** connection string (not the `-pooler` host): it's used for both migrations and the API's
-own connection pool.
+One project per environment. Use **Connect → Session pooler** (IPv4). GitHub runners have no IPv6,
+and the direct `db.<ref>.supabase.co` host is IPv6-only.
 
 ### GitHub environments (backend repo → Settings → Environments)
 
@@ -64,35 +93,34 @@ Add these **environment secrets** to each, with values for that environment:
 
 | Secret                                                           | Notes                                                                                                                              |
 | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                                                   | Neon direct URL for that branch, `?sslmode=require`                                                                                |
+| `DATABASE_URL`                                                   | Session pooler URL, `?sslmode=require`. Used for migrations only (the Worker uses Hyperdrive)                                      |
 | `SESSION_SECRET`                                                 | `openssl rand -base64 48`; different per environment                                                                               |
 | `ADMIN_EMAILS`                                                   | Bootstrap admins (comma-separated)                                                                                                 |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                       | Redirect URI `https://<api host>/v1/auth/google/callback`                                                                          |
-| `PADDLE_API_KEY`, `PADDLE_WEBHOOK_SECRET`, `PADDLE_CLIENT_TOKEN` | Sandbox for staging, live for production; webhook destination `https://<api host>/v1/webhooks/paddle`                              |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                       | Redirect URI `<website>/api/v1/auth/google/callback`                                                                               |
+| `PADDLE_API_KEY`, `PADDLE_WEBHOOK_SECRET`, `PADDLE_CLIENT_TOKEN` | Sandbox for staging, live for production; webhook destination `<API Worker URL>/v1/webhooks/paddle`                                |
 | `LICENSE_SIGNING_PRIVATE_KEY`, `LICENSE_SIGNING_PUBLIC_KEY`      | `npm run keys:generate`. **A separate pair per environment.** The production public key must match `RELEASE_PUBLIC_KEY` in the app |
 | `LICENSE_SIGNING_KEY_ID`                                         | Optional, default `k1`                                                                                                             |
 | `RESEND_API_KEY`                                                 | Required (licence keys are emailed)                                                                                                |
 
 Optional environment **variables**: `CORS_EXTRA_ORIGINS`, `LICENSE_MAX_DEVICES`. Public values
-(URLs, Paddle environment, instance counts) are in `wrangler.jsonc`.
+(URLs, Paddle environment, sender) are in `wrangler.jsonc`.
 
 A deploy with a missing secret fails before anything changes (`scripts/cloudflare-secrets.ts`).
 
+## Running the Worker locally
+
+```bash
+npx prisma generate                     # both clients
+npx wrangler dev --env-file <file>      # file: DATABASE_URL (a local Postgres) + the secrets above
+curl "http://localhost:8787/cdn-cgi/handler/scheduled?cron=*+*+*+*+*"   # run the cron once
+```
+
+To try the website against it, run `npx wrangler dev --port 3000` in stackroost-web. The service
+binding connects to this session.
+
 ## Operating
 
-- **Logs:** Cloudflare dashboard → Workers → `stackroost-api[-staging]` → Logs (container stdout
-  included), or `npx wrangler tail --env production`.
-- **Rollback:** revert the commit on the branch, and the pipeline redeploys the previous code.
-  Migrations are forward-only, so write additive ones.
-- **Manual deploy (emergency):** `CLOUDFLARE_API_TOKEN=… npx wrangler deploy --env staging`. This
-  needs Docker running locally, and secrets already uploaded by an earlier CI run.
-
-## Known limitations / follow-ups
-
-- Containers use Cloudflare's **default** scheduling policy, which is deprecated in favour of
-  `durable_object` (in beta). `@cloudflare/containers` (0.3.x) doesn't support the new policy yet,
-  and moving later means a new container application under a different class name. Revisit when the
-  helper supports it.
-- The first request after a container sleeps pays a cold start (seconds). The cron keeps every
-  instance warm, and `sleepAfter` is 30 min.
-- The pipeline has not run yet. The first push to `staging` is its first real test.
+- **Logs:** Cloudflare dashboard → Workers → `stackroost-api[-staging]` → Logs, or
+  `npx wrangler tail --env production`.
+- **Rollback:** `npx wrangler rollback --env production` (instant), or revert the commit and let the
+  pipeline redeploy. Migrations are forward-only, so write additive ones.
