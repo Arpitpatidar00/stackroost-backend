@@ -13,7 +13,6 @@ import { writeFileSync } from 'node:fs';
 
 const REQUIRED = [
   'SESSION_SECRET',
-  'ADMIN_EMAILS',
   'GOOGLE_CLIENT_ID',
   'GOOGLE_CLIENT_SECRET',
   'PADDLE_API_KEY',
@@ -25,7 +24,13 @@ const REQUIRED = [
 ] as const;
 
 /** Uploaded when set; the backend's defaults apply otherwise. */
-const OPTIONAL = ['LICENSE_SIGNING_KEY_ID', 'CORS_EXTRA_ORIGINS', 'LICENSE_MAX_DEVICES'] as const;
+/** ADMIN_EMAILS bootstraps admins on sign-in; without it nobody gets the admin console. */
+const OPTIONAL = [
+  'ADMIN_EMAILS',
+  'LICENSE_SIGNING_KEY_ID',
+  'CORS_EXTRA_ORIGINS',
+  'LICENSE_MAX_DEVICES',
+] as const;
 
 const out = process.argv[2];
 if (!out) {

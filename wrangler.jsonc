@@ -22,8 +22,8 @@
         "NODE_ENV": "production",
         "LOG_LEVEL": "info",
         // The browser reaches the API through the website (/api): first-party session cookie.
-        "API_URL": "https://stackroost-web-staging.WORKERS_SUBDOMAIN.workers.dev/api",
-        "WEBSITE_URL": "https://stackroost-web-staging.WORKERS_SUBDOMAIN.workers.dev",
+        "API_URL": "https://stackroost-web-staging.arpitpatidarappi01.workers.dev/api",
+        "WEBSITE_URL": "https://stackroost-web-staging.arpitpatidarappi01.workers.dev",
         "PADDLE_ENV": "sandbox",
         "MAIL_FROM": "Stackroost Staging <onboarding@resend.dev>",
       },
@@ -40,8 +40,8 @@
       "vars": {
         "NODE_ENV": "production",
         "LOG_LEVEL": "info",
-        "API_URL": "https://stackroost-web.WORKERS_SUBDOMAIN.workers.dev/api",
-        "WEBSITE_URL": "https://stackroost-web.WORKERS_SUBDOMAIN.workers.dev",
+        "API_URL": "https://stackroost-web.arpitpatidarappi01.workers.dev/api",
+        "WEBSITE_URL": "https://stackroost-web.arpitpatidarappi01.workers.dev",
         "PADDLE_ENV": "production",
         "MAIL_FROM": "Stackroost <onboarding@resend.dev>",
       },
