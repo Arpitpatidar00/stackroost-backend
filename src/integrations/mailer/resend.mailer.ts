@@ -26,9 +26,11 @@ export class ResendMailer implements Mailer {
     };
     if (email.idempotencyKey) headers['idempotency-key'] = email.idempotencyKey;
 
+    // Called unbound: Workers' fetch throws "Illegal invocation" when `this` is another object.
+    const fetchImpl = this.fetchImpl;
     let res: Response;
     try {
-      res = await this.fetchImpl(ENDPOINT, {
+      res = await fetchImpl(ENDPOINT, {
         method: 'POST',
         headers,
         body: JSON.stringify({

@@ -28,7 +28,7 @@
         "MAIL_FROM": "Stackroost Staging <onboarding@resend.dev>",
       },
       // Supabase through Hyperdrive (no query cache: sessions and licences must read fresh).
-      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "HYPERDRIVE_STAGING_ID" }],
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "2d5e9e1b16214072871cf0396add8f30" }],
       // Background jobs (emails, downgrades, purges): see dueJobs in cloudflare/proxy.ts.
       "triggers": { "crons": ["* * * * *"] },
     },
@@ -45,7 +45,7 @@
         "PADDLE_ENV": "production",
         "MAIL_FROM": "Stackroost <onboarding@resend.dev>",
       },
-      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "HYPERDRIVE_PRODUCTION_ID" }],
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "3aa22dba5280496f8c5e4990c2af228d" }],
       "triggers": { "crons": ["* * * * *"] },
     },
   },

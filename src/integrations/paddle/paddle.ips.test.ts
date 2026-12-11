@@ -9,6 +9,18 @@ const response = (cidrs: unknown, ok = true) =>
   } as Response);
 
 describe('PaddleIpAllowlist', () => {
+  it('calls fetch unbound, as Cloudflare Workers requires', async () => {
+    // Like Workers' fetch: throws when called with another object as `this`.
+    function workersFetch(this: unknown): Promise<Response> {
+      if (this !== undefined && this !== globalThis) {
+        return Promise.reject(new TypeError('Illegal invocation'));
+      }
+      return response(['34.232.58.13/32']);
+    }
+    const list = new PaddleIpAllowlist('production', workersFetch);
+    expect(await list.allows('34.232.58.13')).toBe(true);
+  });
+
   it('allows only listed /32 hosts (incl. IPv4-mapped IPv6 form)', async () => {
     const list = new PaddleIpAllowlist('production', () =>
       response(['34.232.58.13/32', '10.0.0.0/8']),

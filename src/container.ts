@@ -37,6 +37,7 @@ import { LicensesService } from '@/modules/licenses/licenses.service';
 import { systemClock, type Clock } from '@/shared/clock';
 import { Signer } from '@/shared/crypto/signed';
 import { createLogger, type Logger } from '@/shared/logger';
+import { underBase } from '@/shared/url';
 
 /** Infrastructure the services depend on — swapped wholesale in tests. */
 export interface Infrastructure {
@@ -164,7 +165,7 @@ export function createInfrastructure(
     identity: new GoogleIdentityProvider(
       env.GOOGLE_CLIENT_ID,
       env.GOOGLE_CLIENT_SECRET,
-      new URL('/v1/auth/google/callback', env.API_URL).toString(),
+      underBase(env.API_URL, '/v1/auth/google/callback'),
     ),
     // Resend when configured (always in production: env.ts enforces it); logs locally.
     mailer: env.RESEND_API_KEY

@@ -45,7 +45,9 @@ export class PaddleIpAllowlist implements IpAllowlist {
       this.environment === 'production'
         ? 'https://api.paddle.com'
         : 'https://sandbox-api.paddle.com';
-    const res = await this.fetchImpl(`${base}/ips`, { signal: AbortSignal.timeout(5_000) });
+    // Called unbound: Workers' fetch throws "Illegal invocation" when `this` is another object.
+    const fetchImpl = this.fetchImpl;
+    const res = await fetchImpl(`${base}/ips`, { signal: AbortSignal.timeout(5_000) });
     if (!res.ok) throw new Error(`paddle ips: HTTP ${String(res.status)}`);
     const body = (await res.json()) as { data?: { ipv4_cidrs?: unknown } };
     const cidrs = body.data?.ipv4_cidrs;
