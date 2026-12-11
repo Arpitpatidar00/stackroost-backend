@@ -18,6 +18,8 @@ export interface AuthConfig {
 export interface SessionPrincipal {
   accountId: string;
   email: string;
+  name: string | null;
+  avatarUrl: string | null;
   role: Role;
   sessionId: string;
   /** When this session was created by a fresh Google sign-in. */
@@ -33,7 +35,13 @@ const oauthStateSchema = z.object({
 });
 type OAuthState = z.infer<typeof oauthStateSchema>;
 
-const view = (a: Account) => ({ id: a.id, email: a.email, name: a.name, role: a.role });
+const view = (a: Account) => ({
+  id: a.id,
+  email: a.email,
+  name: a.name,
+  avatarUrl: a.avatarUrl,
+  role: a.role,
+});
 
 const STATE_TTL_MS = 10 * 60 * 1000;
 /** Emailed sign-in links: short-lived, single use, and a few per address per hour. */
@@ -120,6 +128,7 @@ export class AuthService {
         googleSub: identity.subject,
         email: identity.email,
         name: identity.name,
+        avatarUrl: identity.picture,
         promoteToAdmin: this.config.adminEmails.includes(identity.email),
         now,
       });
@@ -212,6 +221,8 @@ export class AuthService {
     return {
       accountId: session.accountId,
       email: session.account.email,
+      name: session.account.name,
+      avatarUrl: session.account.avatarUrl,
       role: session.account.role,
       sessionId: session.id,
       authenticatedAt: session.createdAt,

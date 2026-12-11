@@ -1,0 +1,45 @@
+/**
+ * CI only: writes the Worker's secrets (from the GitHub environment's secrets,
+ * passed in as env vars) to a 0600 JSON file for `wrangler deploy --secrets-file`,
+ * so code and secrets go live as one version. Fails, naming the keys, when a
+ * required one is missing — never deploys a half-configured API.
+ *
+ *   tsx scripts/cloudflare-secrets.ts <out.json>
+ */
+import { writeFileSync } from 'node:fs';
+
+const REQUIRED = [
+  'DATABASE_URL',
+  'SESSION_SECRET',
+  'ADMIN_EMAILS',
+  'GOOGLE_CLIENT_ID',
+  'GOOGLE_CLIENT_SECRET',
+  'PADDLE_API_KEY',
+  'PADDLE_WEBHOOK_SECRET',
+  'PADDLE_CLIENT_TOKEN',
+  'LICENSE_SIGNING_PRIVATE_KEY',
+  'LICENSE_SIGNING_PUBLIC_KEY',
+  'RESEND_API_KEY',
+] as const;
+
+/** Uploaded when set; the backend's defaults apply otherwise. */
+const OPTIONAL = ['LICENSE_SIGNING_KEY_ID', 'CORS_EXTRA_ORIGINS', 'LICENSE_MAX_DEVICES'] as const;
+
+const out = process.argv[2];
+if (!out) {
+  console.error('usage: tsx scripts/cloudflare-secrets.ts <out.json>');
+  process.exit(2);
+}
+
+const value = (key: string) => process.env[key]?.trim() ?? '';
+const missing = REQUIRED.filter((key) => !value(key));
+if (missing.length > 0) {
+  console.error(`Missing secrets in this GitHub environment: ${missing.join(', ')}`);
+  process.exit(1);
+}
+
+const secrets: Record<string, string> = {};
+for (const key of [...REQUIRED, ...OPTIONAL]) if (value(key)) secrets[key] = value(key);
+
+writeFileSync(out, JSON.stringify(secrets), { mode: 0o600 });
+console.log(`Wrote ${String(Object.keys(secrets).length)} secrets (values not shown).`);

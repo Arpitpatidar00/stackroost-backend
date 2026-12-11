@@ -1,0 +1,92 @@
+# Continuous deployment to Cloudflare (wrangler.jsonc).
+#   push to `staging` → staging    (api-staging.stackroost.dev, Paddle sandbox)
+#   push to `main`    → production (api.stackroost.dev; the GitHub `production` environment can
+#                                   require an approval before this job runs)
+# Each run: full CI → database migrations → Worker + container image + secrets as one version →
+# smoke test. Secrets come from the GitHub environment of the same name (docs/DEPLOYMENT.md).
+name: Deploy
+on:
+  push:
+    branches: [staging, main]
+  workflow_dispatch:
+
+# One deploy per environment at a time; a newer push waits instead of cancelling a rollout.
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: ci
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      url: ${{ github.ref_name == 'main' && 'https://api.stackroost.dev' || 'https://api-staging.stackroost.dev' }}
+    env:
+      TARGET: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      API_HOST: ${{ github.ref_name == 'main' && 'api.stackroost.dev' || 'api-staging.stackroost.dev' }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_HIDE_BANNER: 'true'
+    steps:
+      - name: Only staging and main deploy
+        if: github.ref_name != 'main' && github.ref_name != 'staging'
+        run: |
+          echo "::error::Deploys run from the staging or main branch only."
+          exit 1
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+
+      # Additive migrations first: the running version keeps working on the new schema,
+      # and the new version never starts against an old one.
+      - name: Migrate database
+        run: npx prisma migrate deploy
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+      - name: Prepare secrets
+        run: npx tsx scripts/cloudflare-secrets.ts "$RUNNER_TEMP/secrets.json"
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          ADMIN_EMAILS: ${{ secrets.ADMIN_EMAILS }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          PADDLE_API_KEY: ${{ secrets.PADDLE_API_KEY }}
+          PADDLE_WEBHOOK_SECRET: ${{ secrets.PADDLE_WEBHOOK_SECRET }}
+          PADDLE_CLIENT_TOKEN: ${{ secrets.PADDLE_CLIENT_TOKEN }}
+          LICENSE_SIGNING_PRIVATE_KEY: ${{ secrets.LICENSE_SIGNING_PRIVATE_KEY }}
+          LICENSE_SIGNING_PUBLIC_KEY: ${{ secrets.LICENSE_SIGNING_PUBLIC_KEY }}
+          LICENSE_SIGNING_KEY_ID: ${{ secrets.LICENSE_SIGNING_KEY_ID }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          CORS_EXTRA_ORIGINS: ${{ vars.CORS_EXTRA_ORIGINS }}
+          LICENSE_MAX_DEVICES: ${{ vars.LICENSE_MAX_DEVICES }}
+
+      - name: Deploy Worker, container image and secrets
+        run: >-
+          npx wrangler deploy --env "$TARGET"
+          --secrets-file "$RUNNER_TEMP/secrets.json"
+          --tag "${GITHUB_SHA::7}"
+          --message "${{ github.ref_name }} ${GITHUB_SHA::7} (run ${{ github.run_id }})"
+
+      - name: Remove secrets file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/secrets.json"
+
+      # Containers start on first request; allow for the cold start and a gradual rollout.
+      - name: Smoke test
+        run: |
+          curl -fsS --retry 12 --retry-delay 10 --retry-all-errors "https://$API_HOST/health/ready"
+          curl -fsS "https://$API_HOST/v1/plans" > /dev/null
+          curl -fsS "https://$API_HOST/v1/app/version-policy?platform=macos" > /dev/null

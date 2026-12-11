@@ -98,6 +98,7 @@ function repositories(s: () => State, now: () => Date): Repositories {
           email,
           googleSub: null,
           name: null,
+          avatarUrl: null,
           role: 'user',
           lastLoginAt: null,
           deletedAt: null,
@@ -107,7 +108,7 @@ function repositories(s: () => State, now: () => Date): Repositories {
         s().accounts.set(a.id, a);
         return a;
       },
-      async upsertGoogleIdentity({ googleSub, email, name, promoteToAdmin, now: at }) {
+      async upsertGoogleIdentity({ googleSub, email, name, avatarUrl, promoteToAdmin, now: at }) {
         const existing =
           values(s().accounts).find((a) => a.googleSub === googleSub) ??
           values(s().accounts).find((a) => a.email === email);
@@ -116,6 +117,7 @@ function repositories(s: () => State, now: () => Date): Repositories {
           email,
           googleSub,
           name,
+          avatarUrl,
           role: promoteToAdmin ? 'admin' : (existing?.role ?? 'user'),
           lastLoginAt: at,
           deletedAt: existing?.deletedAt ?? null,
@@ -132,6 +134,7 @@ function repositories(s: () => State, now: () => Date): Repositories {
           email,
           googleSub: existing?.googleSub ?? null,
           name: existing?.name ?? null,
+          avatarUrl: existing?.avatarUrl ?? null,
           role: promoteToAdmin ? 'admin' : (existing?.role ?? 'user'),
           lastLoginAt: at,
           deletedAt: existing?.deletedAt ?? null,
@@ -164,6 +167,7 @@ function repositories(s: () => State, now: () => Date): Repositories {
           email: anonymizedEmail(aid),
           googleSub: null,
           name: null,
+          avatarUrl: null,
           role: 'user',
           deletedAt: at,
           updatedAt: at,

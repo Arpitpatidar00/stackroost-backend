@@ -1,0 +1,91 @@
+// Cloudflare deployment of the API (cloudflare/worker.ts fronts the Docker image in Containers).
+// Deploy with `wrangler deploy --env staging|production` — CI does this (.github/workflows/deploy.yml).
+// Secrets (DATABASE_URL, SESSION_SECRET, Paddle, Google, Resend, licence keys) are NOT here:
+// CI uploads them from the GitHub environment of the same name (scripts/cloudflare-secrets.mjs).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "stackroost-api-dev",
+  "main": "cloudflare/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+
+  "env": {
+    "staging": {
+      "name": "stackroost-api-staging",
+      "routes": [{ "pattern": "api-staging.stackroost.dev", "custom_domain": true }],
+      "workers_dev": false,
+      "observability": { "enabled": true },
+      "vars": {
+        "NODE_ENV": "production",
+        "LOG_LEVEL": "info",
+        "API_URL": "https://api-staging.stackroost.dev",
+        "WEBSITE_URL": "https://staging.stackroost.dev",
+        "PADDLE_ENV": "sandbox",
+        "MAIL_FROM": "Stackroost Staging <hello@stackroost.dev>",
+        "API_INSTANCES": "1",
+      },
+      "containers": [
+        {
+          "class_name": "ApiContainer",
+          "image": "./Dockerfile",
+          "instance_type": "basic",
+          "max_instances": 2,
+        },
+        {
+          "class_name": "JobsContainer",
+          "image": "./Dockerfile",
+          "instance_type": "basic",
+          "max_instances": 1,
+        },
+      ],
+      "durable_objects": {
+        "bindings": [
+          { "name": "API", "class_name": "ApiContainer" },
+          { "name": "JOBS", "class_name": "JobsContainer" },
+        ],
+      },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ApiContainer", "JobsContainer"] }],
+      "triggers": { "crons": ["*/5 * * * *"] },
+    },
+
+    "production": {
+      "name": "stackroost-api",
+      "routes": [{ "pattern": "api.stackroost.dev", "custom_domain": true }],
+      "workers_dev": false,
+      "observability": { "enabled": true },
+      "vars": {
+        "NODE_ENV": "production",
+        "LOG_LEVEL": "info",
+        "API_URL": "https://api.stackroost.dev",
+        "WEBSITE_URL": "https://stackroost.dev",
+        "PADDLE_ENV": "production",
+        "MAIL_FROM": "Stackroost <hello@stackroost.dev>",
+        "API_INSTANCES": "2",
+      },
+      "containers": [
+        {
+          "class_name": "ApiContainer",
+          "image": "./Dockerfile",
+          "instance_type": "standard-1",
+          "max_instances": 4,
+          // Roll a new image out in two halves: a bad build never takes every instance at once.
+          "rollout_step_percentage": 50,
+        },
+        {
+          "class_name": "JobsContainer",
+          "image": "./Dockerfile",
+          "instance_type": "basic",
+          "max_instances": 1,
+        },
+      ],
+      "durable_objects": {
+        "bindings": [
+          { "name": "API", "class_name": "ApiContainer" },
+          { "name": "JOBS", "class_name": "JobsContainer" },
+        ],
+      },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ApiContainer", "JobsContainer"] }],
+      "triggers": { "crons": ["*/5 * * * *"] },
+    },
+  },
+}

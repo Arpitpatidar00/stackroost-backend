@@ -23,6 +23,7 @@ model Account {
   email       String    @unique /// lower-cased, Google-verified
   googleSub   String?   @unique
   name        String?
+  avatarUrl   String?
   role        Role      @default(user)
   lastLoginAt DateTime?
   /// Set when the owner deletes the account: personal data is anonymised, billing rows are kept.

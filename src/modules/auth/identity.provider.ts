@@ -4,6 +4,7 @@ export interface VerifiedIdentity {
   subject: string;
   email: string;
   name: string | null;
+  picture: string | null;
 }
 
 export interface IdentityProvider {
