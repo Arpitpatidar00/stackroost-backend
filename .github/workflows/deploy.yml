@@ -46,7 +46,10 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      # prisma.config.ts needs the variable to exist; generating never connects.
       - run: npx prisma generate
+        env:
+          DATABASE_URL: postgresql://unused@localhost/unused
 
       # Additive migrations first: the running version keeps working on the new schema,
       # and the new version never starts against an old one. DATABASE_URL here is Supabase's
@@ -58,7 +61,11 @@ jobs:
 
       # Idempotent: creates Pro and Max when missing, never changes existing ones.
       - name: Seed plans
-        run: npx tsx scripts/seed-plans.ts
+        # Supabase's pooler has its own CA: uselibpqcompat gives sslmode=require its libpq meaning
+        # (encrypted, CA not checked), the same as the migration above.
+        run: |
+          case "$DATABASE_URL" in *\?*) sep='&' ;; *) sep='?' ;; esac
+          DATABASE_URL="${DATABASE_URL}${sep}uselibpqcompat=true&sslmode=require" npx tsx scripts/seed-plans.ts
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
 

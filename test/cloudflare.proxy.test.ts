@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadEnv } from '@/config/env';
+import { ENV_NAMES, loadEnv } from '@/config/env';
 import { dueJobs, ENV_KEYS, forwardedHeaders, workerEnv } from '../cloudflare/proxy';
 
 describe('forwarded headers', () => {
@@ -48,6 +48,13 @@ describe('worker environment', () => {
       HYPERDRIVE: { connectionString: 'postgresql://u:p@abc.hyperdrive.local:5432/postgres' },
     });
     expect(env.DATABASE_URL).toBe('postgresql://u:p@abc.hyperdrive.local:5432/postgres');
+  });
+
+  it('passes on every variable in the schema, optional ones included', () => {
+    const fixed = ['PORT', 'TRUST_PROXY_HOPS']; // set by the Worker itself
+    expect(ENV_NAMES.filter((k) => !fixed.includes(k) && !ENV_KEYS.includes(k as never))).toEqual(
+      [],
+    );
   });
 
   it('covers every variable the backend reads', () => {

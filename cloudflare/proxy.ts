@@ -19,6 +19,7 @@ export const ENV_KEYS = [
   'ADMIN_EMAILS',
   'GOOGLE_CLIENT_ID',
   'GOOGLE_CLIENT_SECRET',
+  'FREE_ACCESS_PLAN',
   'PADDLE_ENV',
   'PADDLE_API_KEY',
   'PADDLE_WEBHOOK_SECRET',
@@ -33,6 +34,10 @@ export const ENV_KEYS = [
   'DOWNGRADE_APPLY_LEAD_MINUTES',
   'MAIL_FROM',
   'RESEND_API_KEY',
+  'SMTP_HOST',
+  'SMTP_PORT',
+  'SMTP_USER',
+  'SMTP_PASS',
 ] as const;
 
 /** The port Express listens on inside the Worker (workerd's node:http bridge). */

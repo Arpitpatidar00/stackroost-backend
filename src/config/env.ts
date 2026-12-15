@@ -142,6 +142,9 @@ const schema = z
     }
   });
 
+/** Every variable the backend reads; a test checks that the Worker passes each one on. */
+export const ENV_NAMES = Object.keys(schema.shape);
+
 type Parsed = z.infer<typeof schema>;
 export type Env = Omit<Parsed, 'PADDLE_WEBHOOK_IP_ALLOWLIST'> & {
   PADDLE_WEBHOOK_IP_ALLOWLIST: boolean;
