@@ -41,8 +41,9 @@ const schema = z
     /** Emails granted the admin role on Google sign-in (bootstrap; manage the rest via the API). */
     ADMIN_EMAILS: csv.transform((emails) => emails.map((e) => e.toLowerCase())),
 
-    GOOGLE_CLIENT_ID: z.string().min(1),
-    GOOGLE_CLIENT_SECRET: z.string().min(1),
+    // Trimmed: Google refuses a value pasted with a stray space or line break.
+    GOOGLE_CLIENT_ID: z.string().trim().min(1),
+    GOOGLE_CLIENT_SECRET: z.string().trim().min(1),
 
     /**
      * Free launch: every signed-in account gets this plan (its key, e.g. "max") at no charge,

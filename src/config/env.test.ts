@@ -34,6 +34,12 @@ describe('loadEnv (production hardening)', () => {
     expect(() => loadEnv({ ...base, ...override })).toThrow(key);
   });
 
+  it('ignores stray spaces and line breaks around the pasted Google values', () => {
+    const env = loadEnv({ ...base, GOOGLE_CLIENT_ID: ' id', GOOGLE_CLIENT_SECRET: 'secret \n' });
+    expect(env).toMatchObject({ GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 'secret' });
+    expect(() => loadEnv({ ...base, GOOGLE_CLIENT_SECRET: ' ' })).toThrow('GOOGLE_CLIENT_SECRET');
+  });
+
   it('accepts SMTP (e.g. Gmail) instead of Resend', () => {
     const env = loadEnv({
       ...base,
