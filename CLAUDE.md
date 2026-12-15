@@ -42,7 +42,9 @@ envelope) → **service** (business rules, transactions, `AppError`) → **repos
 - Plans/prices/coupons are **admin-managed data**, not code. Products, prices and discounts are
   created in Paddle first (via `CatalogGateway`), then mirrored. Module/feature ids come from
   `domain/catalog/modules.ts` (the app's contract).
-- No free tier: no entitling subscription → `plan: null` → nothing unlocked.
+- No free tier: no entitling subscription → `plan: null` → nothing unlocked. Exception, the free
+  launch: while `FREE_ACCESS_PLAN` (a plan key) is set, every account has that plan, sign-in issues
+  the licence, checkout is refused and the Paddle keys are optional.
 - Upgrades/interval switches: prorated immediately (`prevent_change` on payment failure).
   Downgrades: scheduled (`pendingPriceId`), applied by the worker before renewal with
   `do_not_bill`; the old plan stays entitled until `graceUntil`.

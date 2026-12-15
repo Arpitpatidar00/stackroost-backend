@@ -19,7 +19,20 @@ const fakeFetch = (status: number, calls: Call[] = []) =>
     return Promise.resolve(new Response('{"id":"x"}', { status }));
   }) as unknown as typeof fetch;
 
+/** Like Workers' fetch: throws when called with another object as `this`. */
+function workersFetch(this: unknown): Promise<Response> {
+  if (this !== undefined && this !== globalThis) {
+    return Promise.reject(new TypeError('Illegal invocation'));
+  }
+  return Promise.resolve(new Response('{"id":"x"}', { status: 200 }));
+}
+
 describe('ResendMailer', () => {
+  it('calls fetch unbound, as Cloudflare Workers requires', async () => {
+    const mailer = new ResendMailer('re_secret', 'S <a@b.co>', workersFetch);
+    await expect(mailer.send(email)).resolves.toBeUndefined();
+  });
+
   it('posts one email with auth, sender and an idempotency key', async () => {
     const calls: Call[] = [];
     const mailer = new ResendMailer(

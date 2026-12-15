@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ADMIN_EMAIL, asWebhook, createHarness, events, PRICES, WEBSITE } from './fakes/harness';
+import { FEATURE_IDS, MODULE_IDS } from '@/domain/catalog/modules';
 
 let h: ReturnType<typeof createHarness>;
 beforeEach(async () => {
@@ -59,7 +60,12 @@ describe('Google sign-in over HTTP', () => {
   it('callback sets the session cookie; the account is registered', async () => {
     const { cookie } = await h.signIn('me@example.com');
     const me = await request(h.app).get('/v1/auth/me').set('Cookie', cookie).expect(200);
-    expect(me.body.data.account).toMatchObject({ email: 'me@example.com', role: 'user' });
+    expect(me.body.data.account).toMatchObject({
+      email: 'me@example.com',
+      name: 'User me@example.com',
+      avatarUrl: 'https://lh3.googleusercontent.test/a/me%40example.com',
+      role: 'user',
+    });
   });
 
   it('a callback without the state cookie fails safely (redirect, no session)', async () => {
@@ -331,6 +337,15 @@ describe('admin API', () => {
     const log = await request(h.app).get('/v1/admin/audit-log').set('Cookie', cookie).expect(200);
     expect(log.body.data[0]).toMatchObject({ action: 'coupon.create', actorId: account.id });
     expect(log.body.meta).toMatchObject({ page: 1, total: 1 });
+  });
+
+  it('serves the module/feature catalogue plans are composed from (admins only)', async () => {
+    const user = await h.signIn('user@example.com');
+    await request(h.app).get('/v1/admin/catalogue').set('Cookie', user.cookie).expect(403);
+    const { cookie } = await h.signIn(ADMIN_EMAIL);
+    const res = await request(h.app).get('/v1/admin/catalogue').set('Cookie', cookie).expect(200);
+    expect(res.body.data.modules).toEqual([...MODULE_IDS]);
+    expect(res.body.data.features).toEqual([...FEATURE_IDS]);
   });
 
   it('rejects unknown fields and unknown modules in admin input', async () => {

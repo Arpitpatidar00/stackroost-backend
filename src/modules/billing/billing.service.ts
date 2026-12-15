@@ -104,6 +104,8 @@ export class BillingService {
    */
   async invoices(accountId: string) {
     const customers = await this.uow.repos.customers.listByAccount(accountId);
+    // Never bought anything (e.g. free launch accounts): nothing to ask Paddle for.
+    if (customers.length === 0) return { invoices: [], card: null };
     const billed = await this.gateway.listBilledTransactions(
       customers.map((c) => c.id),
       INVOICE_LIMIT,

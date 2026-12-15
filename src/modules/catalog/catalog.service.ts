@@ -1,5 +1,6 @@
 import type { UnitOfWork } from '@/db/unitOfWork';
 import { isUniqueViolation } from '@/db/prisma';
+import { FEATURE_IDS, MODULE_IDS } from '@/domain/catalog/modules';
 import type { AuditService, Actor } from '@/modules/audit/audit.service';
 import type { CatalogGateway } from '@/modules/billing/billing.gateway';
 import { AppError } from '@/shared/errors/AppError';
@@ -39,22 +40,38 @@ export class CatalogService {
     private readonly uow: UnitOfWork,
     private readonly gateway: CatalogGateway,
     private readonly audit: AuditService,
-    private readonly checkout: CheckoutConfig,
+    /** Null while Paddle is off (a free launch without Paddle keys). */
+    private readonly checkout: CheckoutConfig | null,
     private readonly license: LicenseTerms,
+    /** The plan everyone has during a free launch (env FREE_ACCESS_PLAN), or null. */
+    private readonly freePlanKey: string | null = null,
   ) {}
 
   async publicCatalogue() {
     const plans = await this.uow.repos.catalog.listPlans({ activeOnly: true });
+    const free = plans.find((p) => p.key === this.freePlanKey) ?? null;
     return {
-      plans: plans.filter((p) => p.prices.length > 0).map(publicPlan),
+      // Plans on sale, plus the free plan (it has no prices while Paddle is off).
+      plans: plans.filter((p) => p.prices.length > 0 || p === free).map(publicPlan),
       // Paddle.js on the website initialises with these (the client token is public by design).
       checkout: this.checkout,
+      // A free launch: the website offers sign-in instead of checkout.
+      freeAccess: free && { plan: free.key },
       license: this.license,
     };
   }
 
   listPlans() {
     return this.uow.repos.catalog.listPlans({ activeOnly: false });
+  }
+
+  /**
+   * Admin: the module and feature ids a plan may grant — the desktop app's
+   * contract, so the admin panel composes plans from the same list the API
+   * validates against (never a copy of it).
+   */
+  appContract() {
+    return { modules: [...MODULE_IDS], features: [...FEATURE_IDS] };
   }
 
   async createPlan(actor: Actor, input: PlanInput) {

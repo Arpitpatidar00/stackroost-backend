@@ -34,6 +34,8 @@ export class CheckoutService {
     private readonly coupons: CouponsService,
     private readonly entitlements: EntitlementsService,
     private readonly signer: Signer,
+    /** A free launch is on (env FREE_ACCESS_PLAN): nothing is for sale. */
+    private readonly freeAccess = false,
   ) {}
 
   /** Lets the pricing page show "LAUNCH50: 50 % off" before paying. */
@@ -43,6 +45,13 @@ export class CheckoutService {
   }
 
   async start(buyer: Buyer, input: { priceId: string; couponCode?: string }) {
+    if (this.freeAccess) {
+      throw new AppError(
+        'FREE_ACCESS',
+        'Stackroost is free for now: your licence is on your account page.',
+        409,
+      );
+    }
     const price = await this.catalog.sellablePrice(input.priceId);
     if (await this.entitlements.planFor(this.uow.repos, buyer.accountId)) {
       throw new AppError(

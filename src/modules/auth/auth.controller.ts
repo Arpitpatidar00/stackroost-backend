@@ -70,8 +70,8 @@ export class AuthController {
   };
 
   me = (req: Request, res: Response) => {
-    const { accountId, email, role } = principal(req);
-    ok(res, { account: { id: accountId, email, role } });
+    const { accountId, email, name, avatarUrl, role } = principal(req);
+    ok(res, { account: { id: accountId, email, name, avatarUrl, role } });
   };
 
   logout = async (req: Request, res: Response) => {

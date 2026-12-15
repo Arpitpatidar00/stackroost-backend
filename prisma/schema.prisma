@@ -8,6 +8,14 @@ generator client {
   output   = "../src/generated/prisma"
 }
 
+// Same client for the Cloudflare Worker (cloudflare/worker.ts): loads the query
+// compiler as a Workers wasm module, which workerd allows (runtime compile it doesn't).
+generator workerClient {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma-worker"
+  runtime  = "cloudflare"
+}
+
 datasource db {
   provider = "postgresql"
 }
@@ -23,6 +31,7 @@ model Account {
   email       String    @unique /// lower-cased, Google-verified
   googleSub   String?   @unique
   name        String?
+  avatarUrl   String?
   role        Role      @default(user)
   lastLoginAt DateTime?
   /// Set when the owner deletes the account: personal data is anonymised, billing rows are kept.

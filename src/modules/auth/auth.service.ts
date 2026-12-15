@@ -5,6 +5,7 @@ import { addDays, type Clock } from '@/shared/clock';
 import { pkceChallenge, type Signer } from '@/shared/crypto/signed';
 import { randomToken, safeEqual, sha256 } from '@/shared/crypto/tokens';
 import { AppError } from '@/shared/errors/AppError';
+import type { LicensesService } from '@/modules/licenses/licenses.service';
 import type { IdentityProvider } from './identity.provider';
 
 export interface AuthConfig {
@@ -18,6 +19,8 @@ export interface AuthConfig {
 export interface SessionPrincipal {
   accountId: string;
   email: string;
+  name: string | null;
+  avatarUrl: string | null;
   role: Role;
   sessionId: string;
   /** When this session was created by a fresh Google sign-in. */
@@ -33,7 +36,13 @@ const oauthStateSchema = z.object({
 });
 type OAuthState = z.infer<typeof oauthStateSchema>;
 
-const view = (a: Account) => ({ id: a.id, email: a.email, name: a.name, role: a.role });
+const view = (a: Account) => ({
+  id: a.id,
+  email: a.email,
+  name: a.name,
+  avatarUrl: a.avatarUrl,
+  role: a.role,
+});
 
 const STATE_TTL_MS = 10 * 60 * 1000;
 /** Emailed sign-in links: short-lived, single use, and a few per address per hour. */
@@ -65,6 +74,7 @@ export class AuthService {
     private readonly signer: Signer,
     private readonly clock: Clock,
     private readonly config: AuthConfig,
+    private readonly licenses: Pick<LicensesService, 'issueIfEntitled'>,
   ) {}
 
   /** Step 1: where to send the browser, plus the signed state cookie binding this browser. */
@@ -120,9 +130,11 @@ export class AuthService {
         googleSub: identity.subject,
         email: identity.email,
         name: identity.name,
+        avatarUrl: identity.picture,
         promoteToAdmin: this.config.adminEmails.includes(identity.email),
         now,
       });
+      await this.licenses.issueIfEntitled(tx, account.id, account.email);
       return {
         ...(await this.openSession(tx, account.id, now)),
         returnTo: flow.returnTo,
@@ -183,6 +195,7 @@ export class AuthService {
         promoteToAdmin: this.config.adminEmails.includes(link.email),
         now,
       });
+      await this.licenses.issueIfEntitled(tx, account.id, account.email);
       return {
         ...(await this.openSession(tx, account.id, now)),
         returnTo: link.returnTo,
@@ -212,6 +225,8 @@ export class AuthService {
     return {
       accountId: session.accountId,
       email: session.account.email,
+      name: session.account.name,
+      avatarUrl: session.account.avatarUrl,
       role: session.account.role,
       sessionId: session.id,
       authenticatedAt: session.createdAt,

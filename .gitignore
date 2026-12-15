@@ -7,3 +7,6 @@ src/generated
 !.env.example
 *.pem
 .DS_Store
+
+# Wrangler local state
+.wrangler/

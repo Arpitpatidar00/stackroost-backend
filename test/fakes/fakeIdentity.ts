@@ -21,6 +21,11 @@ export class FakeIdentityProvider implements IdentityProvider {
     this.received.push(input);
     const [prefix, subject, email] = input.code.split(':');
     if (prefix !== 'code' || !subject || !email) return Promise.reject(new Error('invalid code'));
-    return Promise.resolve({ subject, email, name: `User ${subject}` });
+    return Promise.resolve({
+      subject,
+      email,
+      name: `User ${subject}`,
+      picture: `https://lh3.googleusercontent.test/a/${encodeURIComponent(subject)}`,
+    });
   }
 }

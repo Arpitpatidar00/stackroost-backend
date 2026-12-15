@@ -12,7 +12,7 @@ Accounts, subscriptions, licensing and the admin API for **Stackroost** (macOS a
 5. **Upgrade** any time: pay only the prorated difference, unlocked immediately.
    **Downgrade**: scheduled for the end of the paid period.
 6. **Admins** manage plans, prices, coupons, subscriptions and accounts through `/v1/admin`
-   (every action audited). The admin panel UI comes later; the API is complete.
+   (every action audited), from the website console at `/admin` (stackroost-web).
 
 ## Quick start
 
@@ -75,7 +75,7 @@ registry (webhooks) · Transactional Outbox · Composition Root / constructor DI
 
 **Admin** (`/v1/admin`): `GET stats` · `GET/PATCH accounts[/:id][/role]` ·
 `POST accounts/:id/license/{revoke,restore}` · `POST accounts/:id/sessions/revoke` ·
-`GET/POST plans`, `PATCH plans/:id`, `POST plans/:id/prices`, `PATCH prices/:id` ·
+`GET catalogue` (module/feature ids) · `GET/POST plans`, `PATCH plans/:id`, `POST plans/:id/prices`, `PATCH prices/:id` ·
 `GET/POST coupons`, `PATCH coupons/:id` · `GET subscriptions[/:id]`,
 `POST subscriptions/:id/{cancel,pause,resume}` · `GET audit-log`. Lists are paginated
 (`page`, `limit` ≤ 100, `meta` in the response).
@@ -87,9 +87,10 @@ See [docs/INTEGRATION.md](docs/INTEGRATION.md) (website + app contracts) and
 
 ## Deploying
 
-One image, two processes: `node dist/server.js` (API) and `node dist/worker.js` (worker).
-Release step: `npx prisma migrate deploy`. Behind a load balancer: `TRUST_PROXY_HOPS=1`.
-Before launch: a real `Mailer` adapter (TODO in `src/container.ts`) — see the security checklist.
+Cloudflare Workers (free plan; the Express app runs in the Worker) + Supabase Postgres through
+Hyperdrive, two environments: push to `staging` → staging, push to `main` → production
+(CI → migrations → deploy → smoke test). Setup, secrets and
+operations: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Tooling note
 

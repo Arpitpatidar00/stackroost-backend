@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { isEntitling, resolvePlan, type CatalogPlan, type SubscriptionFacts } from './entitlements';
+import {
+  isEntitling,
+  resolvePlan,
+  withFreeAccess,
+  type CatalogPlan,
+  type SubscriptionFacts,
+} from './entitlements';
 
 const plan = (key: string, rank: number): CatalogPlan => ({
   id: `plan_${key}`,
@@ -83,5 +89,25 @@ describe('resolvePlan', () => {
       graceUntil: new Date('2026-11-20T00:00:00Z'),
     });
     expect(resolvePlan([canceled], lookup, policy, now)).toBeNull();
+  });
+});
+
+describe('withFreeAccess', () => {
+  it('without a free launch, the paid plan (or nothing) as before', () => {
+    expect(withFreeAccess(pro, null)).toBe(pro);
+    expect(withFreeAccess(null, null)).toBeNull();
+  });
+
+  it('during a free launch everyone has the free plan', () => {
+    expect(withFreeAccess(null, max)).toBe(max);
+  });
+
+  it('a subscription to a higher plan still wins; a lower one never takes the free plan away', () => {
+    expect(withFreeAccess(max, basic)).toBe(max);
+    expect(withFreeAccess(basic, max)).toBe(max);
+  });
+
+  it('a tie keeps the paid plan', () => {
+    expect(withFreeAccess(pro, plan('pro', 2))).toBe(pro);
   });
 });

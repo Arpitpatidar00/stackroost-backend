@@ -80,6 +80,10 @@ export class GoogleIdentityProvider implements IdentityProvider {
       subject: payload.sub,
       email: payload.email.toLowerCase(),
       name: typeof payload.name === 'string' ? payload.name : null,
+      picture:
+        typeof payload.picture === 'string' && payload.picture.startsWith('https://')
+          ? payload.picture
+          : null,
     };
   }
 }

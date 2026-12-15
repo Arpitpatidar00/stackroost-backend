@@ -26,6 +26,7 @@ export function adminRoutes(
   r.post('/accounts/:id/license/restore', validate(s.accountIdSchema), ctrl.restoreLicense);
   r.post('/accounts/:id/sessions/revoke', validate(s.accountIdSchema), ctrl.revokeSessions);
 
+  r.get('/catalogue', ctrl.catalogue);
   r.get('/plans', ctrl.listPlans);
   r.post('/plans', validate(s.createPlanSchema), ctrl.createPlan);
   r.patch('/plans/:id', validate(s.updatePlanSchema), ctrl.updatePlan);
