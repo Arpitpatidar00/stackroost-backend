@@ -40,8 +40,8 @@
       "vars": {
         "NODE_ENV": "production",
         "LOG_LEVEL": "info",
-        "API_URL": "https://stackroost-web.arpitpatidarappi01.workers.dev/api",
-        "WEBSITE_URL": "https://stackroost-web.arpitpatidarappi01.workers.dev",
+        "API_URL": "https://stackroost.dpdns.org/api",
+        "WEBSITE_URL": "https://stackroost.dpdns.org",
         "PADDLE_ENV": "production",
         // Free launch: everyone gets this plan and nothing is sold, so Paddle needs no keys.
         // Remove it (and add the Paddle secrets) to sell plans.

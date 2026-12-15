@@ -28,7 +28,8 @@ desktop app, Paddle webhooks ──────────────►  Work
   exactly one hop. Rate limits and the Paddle webhook IP allowlist depend on this.
 - **Website and API on one origin:** on `*.workers.dev` every subdomain is a separate site, so the
   API's `SameSite=Lax` session cookie only works if the browser sees the website's own origin. The
-  website Worker forwards `/api/*` to the API (stackroost-web `worker/index.ts`). That is why
+  website forwards `/api/*` to the API (stackroost-web `worker/index.ts`; production runs it as a
+  Pages Function with an `API` service binding). That is why
   `API_URL` (used for the Google callback) is the website's URL + `/api`. The desktop app and Paddle
   call the API Worker's own URL.
 
@@ -36,7 +37,7 @@ desktop app, Paddle webhooks ──────────────►  Work
 | ---------- | ------------------------------------------ | ---------------------------------- |
 | Branch     | `staging`                                  | `main`                             |
 | API Worker | `stackroost-api-staging.<sub>.workers.dev` | `stackroost-api.<sub>.workers.dev` |
-| Website    | `stackroost-web-staging.<sub>.workers.dev` | `stackroost-web.<sub>.workers.dev` |
+| Website    | `stackroost-web-staging.<sub>.workers.dev` | `stackroost.dpdns.org` (Pages)     |
 | Paddle     | sandbox                                    | live                               |
 | Database   | Supabase project for staging               | Supabase project for production    |
 
