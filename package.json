@@ -5,7 +5,7 @@
   "description": "Stackroost licensing, subscriptions (Paddle) and website API.",
   "type": "module",
   "engines": {
-    "node": ">=22.12"
+    "node": ">=22.20"
   },
   "scripts": {
     "dev": "tsx watch --env-file=.env src/server.ts",
