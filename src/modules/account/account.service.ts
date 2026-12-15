@@ -26,6 +26,11 @@ export class AccountService {
     return this.licenses.removeDevice(accountId, deviceId);
   }
 
+  /** The website's half of the app's "Continue with Google" (LicensesService.connect is the app's). */
+  createAppCode(accountId: string, email: string, codeChallenge: string) {
+    return this.licenses.createConnectCode(accountId, email, codeChallenge);
+  }
+
   rotateLicenseKey(accountId: string, email: string) {
     return this.licenses.rotateKey(accountId, email);
   }

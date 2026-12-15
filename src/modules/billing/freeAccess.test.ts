@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
+import { pkceChallenge } from '@/shared/crypto/signed';
 import { createHarness, PRICES, WEBSITE } from '../../../test/fakes/harness';
 
 /** Free launch (env FREE_ACCESS_PLAN): every account has the plan, nothing is sold. */
@@ -30,6 +31,30 @@ describe('free launch', () => {
       plan: 'max',
       modules: ['homebrew', 'ports', 'remote', 'kafka'],
     });
+  });
+
+  it('someone new signs in from the app over HTTP and is unlocked without a key', async () => {
+    const h = await launch();
+    const { cookie } = await h.signIn('new@example.com');
+    const codeVerifier = 'v'.repeat(43);
+    const body = { codeChallenge: pkceChallenge(codeVerifier) };
+    const createCode = () => request(h.app).post('/v1/account/app-code').send(body);
+
+    await createCode().set('Origin', WEBSITE).expect(401); // signed out
+    await createCode().set({ Cookie: cookie, Origin: 'https://evil.test' }).expect(403); // CSRF
+    const { body: made } = await createCode().set({ Cookie: cookie, Origin: WEBSITE }).expect(200);
+
+    const connected = await request(h.app)
+      .post('/v1/licenses/connect')
+      .send({ code: made.data.code, codeVerifier, ...device })
+      .expect(200);
+    expect(connected.body.data).toMatchObject({ plan: 'max' });
+
+    await request(h.app)
+      .post('/v1/licenses/deactivate')
+      .send({ token: connected.body.data.token })
+      .expect(204);
+    await request(h.app).post('/v1/licenses/deactivate').send({}).expect(400);
   });
 
   it('signing in by emailed link issues the licence too', async () => {

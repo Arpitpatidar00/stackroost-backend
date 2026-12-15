@@ -31,7 +31,8 @@ envelope) → **service** (business rules, transactions, `AppError`) → **repos
 ## Auth & admin
 
 - Website sign-in is **Google only** (`modules/auth`, OIDC code + PKCE + state + nonce). Never add
-  passwords or another login without a design review.
+  passwords or another login without a design review. The app has no login of its own: "Continue
+  with Google" there opens the website, which hands back a PKCE-bound code (docs/INTEGRATION.md).
 - Cookie-authenticated routes live under `websiteRoutes` (CORS + CSRF origin check + no-store);
   the desktop app's routes under `appRoutes` (no cookies). Don't mix them.
 - Admin routes: `requireSession` + `requireAdmin` (DB role + recent sign-in). Every admin
