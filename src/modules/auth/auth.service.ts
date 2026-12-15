@@ -120,8 +120,10 @@ export class AuthService {
         codeVerifier: flow.verifier,
         nonce: flow.nonce,
       });
-    } catch {
-      throw AppError.unauthenticated('Google sign-in failed. Try again.');
+    } catch (cause) {
+      const error = AppError.unauthenticated('Google sign-in failed. Try again.');
+      error.cause = cause;
+      throw error;
     }
 
     return this.uow.transaction(async (tx) => {

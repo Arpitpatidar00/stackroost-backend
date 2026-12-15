@@ -63,7 +63,12 @@ export class GoogleIdentityProvider implements IdentityProvider {
       }),
       signal: AbortSignal.timeout(10_000),
     });
-    if (!res.ok) throw new Error(`google token exchange failed: ${String(res.status)}`);
+    if (!res.ok) {
+      // Google's own error code (invalid_client, invalid_grant…) says what to fix; it holds no secrets.
+      const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+      const reason = typeof body?.error === 'string' ? body.error : 'unknown';
+      throw new Error(`google token exchange failed: ${String(res.status)} ${reason}`);
+    }
     const { id_token: idToken } = (await res.json()) as { id_token?: string };
     if (!idToken) throw new Error('google returned no id_token');
 

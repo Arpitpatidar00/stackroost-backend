@@ -2,6 +2,7 @@ import type { CookieOptions, Request, Response } from 'express';
 import { principal } from '@/middleware/auth';
 import { noContent, ok } from '@/shared/http/response';
 import { input } from '@/shared/http/validate';
+import type { Logger } from '@/shared/logger';
 import type { AuthService } from './auth.service';
 import {
   emailSignInCompleteSchema,
@@ -18,6 +19,7 @@ export class AuthController {
     private readonly websiteUrl: string,
     private readonly sessionCookie: string,
     private readonly secureCookies: boolean,
+    private readonly log: Logger,
   ) {}
 
   private cookie(path: string, extra: CookieOptions = {}): CookieOptions {
@@ -49,7 +51,9 @@ export class AuthController {
       });
       res.cookie(this.sessionCookie, sessionToken, this.cookie('/', { expires: expiresAt }));
       res.redirect(302, new URL(returnTo, this.websiteUrl).toString());
-    } catch {
+    } catch (err) {
+      // The browser only learns that it failed; the reason (never the code or tokens) is logged.
+      this.log.warn({ err, requestId: req.id }, 'google sign-in failed');
       res.redirect(302, new URL('/login?error=failed', this.websiteUrl).toString());
     }
   };
