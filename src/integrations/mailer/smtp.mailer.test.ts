@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { SmtpMailer, type SmtpTransport } from './smtp.mailer';
+import net, { type AddressInfo } from 'node:net';
+import { describe, expect, it, vi } from 'vitest';
+import { openSocket, SmtpMailer, type SmtpTransport } from './smtp.mailer';
 
 const email = {
   to: 'buyer@example.com',
@@ -55,5 +56,31 @@ describe('SmtpMailer', () => {
     );
     expect(error?.message).toBe('smtp: send failed (EAUTH 535)');
     expect(error?.message).not.toMatch(/buyer|secret|SRST/);
+  });
+});
+
+describe('openSocket', () => {
+  const open = (port: number) =>
+    new Promise<net.Socket>((resolve, reject) => {
+      openSocket({ host: 'localhost', port }, (err, socket) => {
+        if (socket) resolve(socket.connection);
+        else reject(err ?? new Error('no socket'));
+      });
+    });
+
+  it('connects by host name, never by IP address (Cloudflare closes TLS otherwise)', async () => {
+    const server = net.createServer((s) => s.end());
+    await new Promise<void>((ready) => server.listen(0, 'localhost', ready));
+    const { port } = server.address() as AddressInfo;
+    const connect = vi.spyOn(net, 'connect');
+    const socket = await open(port);
+    expect(connect).toHaveBeenCalledWith({ host: 'localhost', port });
+    connect.mockRestore();
+    socket.destroy();
+    server.close();
+  });
+
+  it('reports a refused connection', async () => {
+    await expect(open(1)).rejects.toMatchObject({ code: 'ECONNREFUSED' });
   });
 });
