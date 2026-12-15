@@ -54,8 +54,18 @@ jobs:
       # Additive migrations first: the running version keeps working on the new schema,
       # and the new version never starts against an old one. DATABASE_URL here is Supabase's
       # session pooler (IPv4: runners have no IPv6); the Worker itself goes through Hyperdrive.
+      # GitHub's runners are far from the database, so connecting can pass Prisma's 5s limit.
+      # Running migrate deploy again is safe: it only applies what is still missing.
       - name: Migrate database
-        run: npx prisma migrate deploy
+        run: |
+          case "$DATABASE_URL" in *\?*) sep='&' ;; *) sep='?' ;; esac
+          export DATABASE_URL="${DATABASE_URL}${sep}connect_timeout=60"
+          for attempt in 1 2 3; do
+            npx prisma migrate deploy && exit 0
+            echo "Attempt $attempt failed"
+            sleep 10
+          done
+          exit 1
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
 
