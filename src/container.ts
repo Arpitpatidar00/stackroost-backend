@@ -83,6 +83,7 @@ export function buildContainer(env: Env, infra: Infrastructure) {
       refreshWindowDays: 30,
     },
     appVersions,
+    hmac,
   );
   const catalog = new CatalogService(
     uow,

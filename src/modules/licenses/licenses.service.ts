@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { Repositories, UnitOfWork } from '@/db/unitOfWork';
 import {
   generateLicenseKey,
@@ -9,7 +10,8 @@ import type { LicenseTokenSigner } from '@/domain/licensing/licenseToken';
 import type { AppVersionService } from '@/modules/appVersion/appVersion.service';
 import type { EntitlementsService } from '@/modules/billing/entitlements.service';
 import { addDays, type Clock } from '@/shared/clock';
-import { sha256 } from '@/shared/crypto/tokens';
+import { pkceChallenge, type Signer } from '@/shared/crypto/signed';
+import { safeEqual, sha256 } from '@/shared/crypto/tokens';
 import { AppError } from '@/shared/errors/AppError';
 import type { License } from '@/generated/prisma/client';
 
@@ -35,6 +37,16 @@ export interface IssuedToken {
   features: readonly string[];
 }
 
+/** Long enough for the browser to hand the code to the app, and for a slow connection. */
+const CONNECT_CODE_TTL_MS = 2 * 60_000;
+
+/** What a sign-in code says. `use` keeps other values signed with the same secret out. */
+const connectCodeSchema = z.object({
+  use: z.literal('app-connect'),
+  accountId: z.string().min(1),
+  codeChallenge: z.string().min(1),
+});
+
 const invalid = () => new AppError('LICENSE_INVALID', 'That license key is not valid.', 403);
 
 /** Same answer for unknown keys as for wrong ones: no key enumeration. */
@@ -54,6 +66,7 @@ export class LicensesService {
     private readonly clock: Clock,
     private readonly config: LicenseConfig,
     private readonly versions: Pick<AppVersionService, 'assertSupported'>,
+    private readonly codes: Signer,
   ) {}
 
   /**
@@ -93,19 +106,58 @@ export class LicensesService {
       // Builds below the minimum must update first (forced update, enforced here too).
       await this.versions.assertSupported(tx, 'macos', device.appVersion);
       const license = usable(await tx.licenses.findByKeyHash(sha256(key)));
-      await tx.licenses.lockForUpdate(license.id);
-      const already = await tx.activations.find(license.id, device.deviceId);
-      if (!already && (await tx.activations.count(license.id)) >= license.maxDevices) {
-        throw new AppError(
-          'DEVICE_LIMIT_REACHED',
-          `This license is active on ${license.maxDevices} Macs. Remove one at stackroost.dev/account.`,
-          409,
-          { maxDevices: license.maxDevices },
-        );
-      }
-      await tx.activations.upsert({ licenseId: license.id, ...device, now: this.clock.now() });
-      return this.issue(tx, license, device.deviceId);
+      return this.bind(tx, license, device);
     });
+  }
+
+  /**
+   * Website: the signed-in user connects the app on this Mac. Returns a code the browser passes to
+   * the app, which trades it for a token (`connect`). The code is signed, not stored: it lasts two
+   * minutes and only works with the verifier behind `codeChallenge`, which never leaves the app.
+   */
+  createConnectCode(accountId: string, email: string, codeChallenge: string): Promise<string> {
+    return this.uow.transaction(async (tx) => {
+      await this.issueIfEntitled(tx, accountId, email);
+      const license = await tx.licenses.findByAccount(accountId);
+      if (!license) {
+        throw new AppError('NO_SUBSCRIPTION', 'You need a plan to use the app.', 422);
+      }
+      usable(license);
+      return this.codes.sign(
+        { use: 'app-connect', accountId, codeChallenge },
+        CONNECT_CODE_TTL_MS,
+        this.clock.now().getTime(),
+      );
+    });
+  }
+
+  /** App: trade the code from the browser for this Mac's token. Same device rules as `activate`. */
+  async connect(code: string, codeVerifier: string, device: DeviceInput): Promise<IssuedToken> {
+    const parsed = connectCodeSchema.safeParse(this.codes.verify(code, this.clock.now().getTime()));
+    if (!parsed.success || !safeEqual(parsed.data.codeChallenge, pkceChallenge(codeVerifier))) {
+      throw new AppError('LICENSE_INVALID', 'That sign-in expired. Please try again.', 403);
+    }
+    return this.uow.transaction(async (tx) => {
+      await this.versions.assertSupported(tx, 'macos', device.appVersion);
+      const license = usable(await tx.licenses.findByAccount(parsed.data.accountId));
+      return this.bind(tx, license, device);
+    });
+  }
+
+  /** Takes a seat for this Mac (or keeps the one it has) and signs its token. */
+  private async bind(tx: Repositories, license: License, device: DeviceInput) {
+    await tx.licenses.lockForUpdate(license.id);
+    const already = await tx.activations.find(license.id, device.deviceId);
+    if (!already && (await tx.activations.count(license.id)) >= license.maxDevices) {
+      throw new AppError(
+        'DEVICE_LIMIT_REACHED',
+        `This license is active on ${license.maxDevices} Macs. Remove one on your account page.`,
+        409,
+        { maxDevices: license.maxDevices },
+      );
+    }
+    await tx.activations.upsert({ licenseId: license.id, ...device, now: this.clock.now() });
+    return this.issue(tx, license, device.deviceId);
   }
 
   /** App: exchange a (possibly expired) token for a fresh one with the current plan. */
@@ -131,6 +183,13 @@ export class LicensesService {
       });
       return this.issue(tx, license, claims.dev);
     });
+  }
+
+  /** App: the same, for a Mac that signed in with Google and has no license key. Idempotent. */
+  async deactivateToken(token: string): Promise<void> {
+    const claims = this.signer.verify(token);
+    if (!claims) throw invalid();
+    await this.uow.repos.activations.deleteByDevice(claims.sub, claims.dev);
   }
 
   /** App: release this Mac's seat (sign-out / uninstall). Idempotent. */

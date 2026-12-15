@@ -77,6 +77,15 @@ Errors: `PLAN_CHANGE_INVALID` (payment failing, cancellation scheduled, same pla
 2. **Activate** (Settings → License): `POST /v1/licenses/activate { licenseKey, deviceId, deviceName, appVersion }`
    → `{ token, expiresAt, plan, modules, features }`. `deviceId`: an opaque hash of the machine id
    (e.g. SHA-256 of `IOPlatformUUID` + app salt), never the raw hardware id. Keep `token` in the Keychain.
+   **Or sign in with Google** (no key to paste; works for people who never opened the website):
+   1. The app makes a random `state` and `codeVerifier` (32 bytes, base64url), listens on
+      `127.0.0.1:<port>` and opens `<website>/connect?port=…&state=…&challenge=<S256 of the verifier>`.
+   2. The website signs the user in (creating the account on a first visit), asks them to confirm,
+      calls `POST /v1/account/app-code { codeChallenge }` → `{ code }` and sends the browser to
+      `http://127.0.0.1:<port>/?code=…&state=…`.
+   3. The app checks `state` and calls `POST /v1/licenses/connect { code, codeVerifier, deviceId,
+deviceName, appVersion }` → the same answer as `activate`. The code lasts two minutes and only
+      works with the verifier.
 3. **Every launch**: verify the token **offline** (Ed25519 over `header.payload`, known `kid`,
    `dev` == this device). Unlock exactly `modules` / `features`; `plan: null` = everything locked +
    "Subscribe" (link to the pricing page).
@@ -84,7 +93,8 @@ Errors: `PLAN_CHANGE_INVALID` (payment failing, cancellation scheduled, same pla
    `POST /v1/licenses/refresh { token, appVersion }` — picks up upgrades/downgrades. Offline is
    fine until `exp`; then show locked and retry. 30 days past `exp`, or after the device was
    removed, the user must activate again.
-5. **Sign out**: `POST /v1/licenses/deactivate { licenseKey, deviceId }`.
+5. **Sign out**: `POST /v1/licenses/deactivate { licenseKey, deviceId }`, or `{ token }` on a Mac that
+   signed in with Google.
 6. Declare the API host in the app's `core::net::declared_destinations()` (Settings → Privacy).
 
 7. **Forced updates**: at launch and every 6 h, `GET /v1/app/version-policy?platform=macos&version=<semver>`

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { pkceChallenge } from '@/shared/crypto/signed';
 import { createHarness, events, PRICES } from '../../../test/fakes/harness';
 
 let h: ReturnType<typeof createHarness>;
@@ -143,5 +144,81 @@ describe('account-side', () => {
     await purchase();
     const overview = await h.licenses.overview(accountId);
     expect(JSON.stringify(overview)).not.toMatch(/SR(-[0-9A-Z]{5}){5}/);
+  });
+});
+
+describe('connect (Continue with Google in the app)', () => {
+  const verifier = 'v'.repeat(43);
+  const email = 'pro@example.com';
+  const codeFor = () => h.licenses.createConnectCode(accountId, email, pkceChallenge(verifier));
+
+  it('trades the code for the same token a key gives, and takes one seat per Mac', async () => {
+    const key = await purchase();
+    const res = await h.licenses.connect(await codeFor(), verifier, device(1));
+    expect(res).toMatchObject({ plan: 'pro', modules: ['homebrew', 'ports', 'remote'] });
+    expect(h.container.infra.signer.verify(res.token)).toMatchObject({ dev: device(1).deviceId });
+    await h.licenses.activate(key, device(1));
+    expect(h.uow.state.activations.size).toBe(1);
+  });
+
+  it('is useless without the verifier, after two minutes, or when altered', async () => {
+    await purchase();
+    const code = await codeFor();
+    const refused = { code: 'LICENSE_INVALID' };
+    await expect(h.licenses.connect(code, 'w'.repeat(43), device(1))).rejects.toMatchObject(
+      refused,
+    );
+    await expect(h.licenses.connect(`x${code}`, verifier, device(1))).rejects.toMatchObject(
+      refused,
+    );
+    h.clock.advanceHours(0.04); // 2.4 minutes
+    await expect(h.licenses.connect(code, verifier, device(1))).rejects.toMatchObject(refused);
+    expect(h.uow.state.activations.size).toBe(0);
+  });
+
+  it('refuses other values signed with the same secret', async () => {
+    await purchase();
+    const other = h.hmac.sign(
+      { accountId, codeChallenge: pkceChallenge(verifier) },
+      60_000,
+      h.clock.now().getTime(),
+    );
+    await expect(h.licenses.connect(other, verifier, device(1))).rejects.toMatchObject({
+      code: 'LICENSE_INVALID',
+    });
+  });
+
+  it('keeps the device limit and revocation', async () => {
+    await purchase();
+    await h.licenses.connect(await codeFor(), verifier, device(1));
+    await h.licenses.connect(await codeFor(), verifier, device(2));
+    await expect(h.licenses.connect(await codeFor(), verifier, device(3))).rejects.toMatchObject({
+      code: 'DEVICE_LIMIT_REACHED',
+    });
+    const code = await codeFor();
+    await h.uow.transaction((tx) => h.licenses.setStatus(tx, accountId, 'revoked'));
+    await expect(h.licenses.connect(code, verifier, device(1))).rejects.toMatchObject({
+      code: 'LICENSE_REVOKED',
+    });
+    await expect(codeFor()).rejects.toMatchObject({ code: 'LICENSE_REVOKED' });
+  });
+
+  it('without a plan there is nothing to connect', async () => {
+    accountId = (await h.uow.repos.accounts.upsertByEmail(email)).id;
+    await expect(codeFor()).rejects.toMatchObject({ code: 'NO_SUBSCRIPTION' });
+  });
+
+  it('that Mac can be released with its token alone', async () => {
+    await purchase();
+    const { token } = await h.licenses.connect(await codeFor(), verifier, device(1));
+    await h.licenses.deactivateToken(token);
+    await h.licenses.deactivateToken(token); // idempotent
+    expect(h.uow.state.activations.size).toBe(0);
+    await expect(h.licenses.refresh(token, '0.2.0')).rejects.toMatchObject({
+      code: 'LICENSE_INVALID',
+    });
+    await expect(h.licenses.deactivateToken('a.b.c')).rejects.toMatchObject({
+      code: 'LICENSE_INVALID',
+    });
   });
 });
