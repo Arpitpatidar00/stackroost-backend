@@ -1,3 +1,5 @@
+import net from 'node:net';
+import tls from 'node:tls';
 import { createTransport } from 'nodemailer';
 import type { Email, Mailer } from './mailer';
 
@@ -55,9 +57,48 @@ export class SmtpMailer implements Mailer {
   }
 }
 
+type SocketCallback = (
+  err: Error | null,
+  socket?: { connection: net.Socket; secured?: true },
+) => void;
+
+/**
+ * Connects to the SMTP server by name. Nodemailer resolves the name and connects to the IP
+ * address; on Cloudflare the TLS upgrade on such a socket is then closed (ECONNECTION), though
+ * the local Workers runtime accepts it.
+ */
+export function openSocket(
+  { host, port }: Pick<SmtpConfig, 'host' | 'port'>,
+  done: SocketCallback,
+): void {
+  const secure = port === 465;
+  const socket = secure
+    ? tls.connect({ host, port, servername: host })
+    : net.connect({ host, port });
+  const fail = (err: Error) => {
+    clearTimeout(timer);
+    socket.destroy();
+    done(err);
+  };
+  const timer = setTimeout(() => {
+    socket.off('error', fail);
+    socket.on('error', () => undefined); // already reported as a timeout
+    fail(Object.assign(new Error('smtp connect timed out'), { code: 'ETIMEDOUT' }));
+  }, TIMEOUT_MS);
+  socket.once('error', fail);
+  socket.once(secure ? 'secureConnect' : 'connect', () => {
+    clearTimeout(timer);
+    socket.off('error', fail);
+    done(null, secure ? { connection: socket, secured: true } : { connection: socket });
+  });
+}
+
 /** Nodemailer over implicit TLS (port 465) or STARTTLS (587), with timeouts. */
 export function createSmtpMailer(config: SmtpConfig, from: string): SmtpMailer {
   const transport = createTransport({
+    getSocket: (_options, done) => {
+      openSocket(config, done);
+    },
     host: config.host,
     port: config.port,
     secure: config.port === 465,

@@ -54,7 +54,8 @@ URLs.
 - Supabase free projects pause after a week without traffic, so staging may need a wake-up in the
   Supabase dashboard.
 - Email goes through Gmail (SMTP, an app password): about 500 a day, sent as that Gmail address.
-  Port 587 only: Workers can't open Gmail's 465. Without SMTP secrets Resend is used: 100 a day on
+  Connections are made by host name: on Workers, TLS fails on a socket opened to an IP address
+  (only once deployed; `wrangler dev` accepts it). Without SMTP secrets Resend is used: 100 a day on
   the free plan, and without a verified domain it only delivers to your own address.
 
 ## Pipeline (`.github/workflows/deploy.yml`)
