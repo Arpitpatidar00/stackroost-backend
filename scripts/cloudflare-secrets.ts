@@ -15,17 +15,23 @@ const REQUIRED = [
   'SESSION_SECRET',
   'GOOGLE_CLIENT_ID',
   'GOOGLE_CLIENT_SECRET',
+  'LICENSE_SIGNING_PRIVATE_KEY',
+  'LICENSE_SIGNING_PUBLIC_KEY',
+] as const;
+
+/**
+ * Uploaded when set; the backend's defaults apply otherwise. ADMIN_EMAILS bootstraps admins on
+ * sign-in; without it nobody gets the admin console. Paddle keys are absent during a free launch
+ * (FREE_ACCESS_PLAN in wrangler.jsonc); email is Resend or SMTP (Gmail). env.ts checks these
+ * combinations when the Worker starts, so a half-configured API never serves.
+ */
+const OPTIONAL = [
   'PADDLE_API_KEY',
   'PADDLE_WEBHOOK_SECRET',
   'PADDLE_CLIENT_TOKEN',
-  'LICENSE_SIGNING_PRIVATE_KEY',
-  'LICENSE_SIGNING_PUBLIC_KEY',
   'RESEND_API_KEY',
-] as const;
-
-/** Uploaded when set; the backend's defaults apply otherwise. */
-/** ADMIN_EMAILS bootstraps admins on sign-in; without it nobody gets the admin console. */
-const OPTIONAL = [
+  'SMTP_USER',
+  'SMTP_PASS',
   'ADMIN_EMAILS',
   'LICENSE_SIGNING_KEY_ID',
   'CORS_EXTRA_ORIGINS',

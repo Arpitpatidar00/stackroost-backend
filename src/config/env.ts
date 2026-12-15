@@ -44,11 +44,18 @@ const schema = z
     GOOGLE_CLIENT_ID: z.string().min(1),
     GOOGLE_CLIENT_SECRET: z.string().min(1),
 
+    /**
+     * Free launch: every signed-in account gets this plan (its key, e.g. "max") at no charge,
+     * and nothing is sold. Paddle is optional while it is set. Unset it to sell plans again.
+     */
+    FREE_ACCESS_PLAN: z.string().min(1).optional(),
+
     PADDLE_ENV: z.enum(['sandbox', 'production']).default('sandbox'),
-    PADDLE_API_KEY: z.string().min(1),
-    PADDLE_WEBHOOK_SECRET: z.string().min(1),
+    /** The three Paddle keys: all or none, and required unless FREE_ACCESS_PLAN is set. */
+    PADDLE_API_KEY: z.string().min(1).optional(),
+    PADDLE_WEBHOOK_SECRET: z.string().min(1).optional(),
     /** Client-side token for Paddle.js on the website (public by design). */
-    PADDLE_CLIENT_TOKEN: z.string().min(1),
+    PADDLE_CLIENT_TOKEN: z.string().min(1).optional(),
     /** Only accept webhooks from Paddle's published IPs (api.paddle.com/ips). */
     PADDLE_WEBHOOK_IP_ALLOWLIST: bool.optional(),
 
@@ -64,10 +71,42 @@ const schema = z
     DOWNGRADE_APPLY_LEAD_MINUTES: z.coerce.number().int().positive().default(60),
 
     MAIL_FROM: z.string().min(1).default('Stackroost <hello@stackroost.dev>'),
-    /** Resend API key. Required in production (licence keys are only delivered by email). */
+    /** Resend API key. Production needs Resend or SMTP (licence keys are only delivered by email). */
     RESEND_API_KEY: z.string().min(1).optional(),
+    /**
+     * SMTP (Nodemailer), e.g. Gmail with an app password; used instead of Resend when SMTP_USER and
+     * SMTP_PASS are set. Gmail sends only as its own address: MAIL_FROM must use SMTP_USER.
+     */
+    SMTP_HOST: z.string().min(1).default('smtp.gmail.com'),
+    /** 587 (STARTTLS): Cloudflare Workers can't open Gmail's port 465. */
+    SMTP_PORT: z.coerce.number().int().positive().default(587),
+    SMTP_USER: z.string().min(1).optional(),
+    SMTP_PASS: z.string().min(1).optional(),
   })
   .superRefine((env, ctx) => {
+    if (!env.SMTP_USER !== !env.SMTP_PASS) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SMTP_PASS'],
+        message: 'set SMTP_USER and SMTP_PASS together',
+      });
+    }
+    const paddleKeys = ['PADDLE_API_KEY', 'PADDLE_WEBHOOK_SECRET', 'PADDLE_CLIENT_TOKEN'] as const;
+    const paddleSet = paddleKeys.filter((key) => env[key]);
+    // Paddle is on (all three keys) or off (none, only during a free launch): never half set up.
+    if (paddleSet.length > 0 || !env.FREE_ACCESS_PLAN) {
+      for (const key of paddleKeys) {
+        if (!env[key]) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: paddleSet.length
+              ? 'set all three Paddle keys, or none'
+              : 'required (unless FREE_ACCESS_PLAN is set)',
+          });
+        }
+      }
+    }
     if (env.NODE_ENV !== 'production') return;
     // Production refuses insecure configurations instead of running with them.
     for (const key of ['API_URL', 'WEBSITE_URL'] as const) {
@@ -75,18 +114,23 @@ const schema = z
         ctx.addIssue({ code: 'custom', path: [key], message: 'must be https in production' });
       }
     }
-    if (env.PADDLE_ENV === 'production' && !env.PADDLE_API_KEY.startsWith('pdl_live_')) {
+    if (
+      env.PADDLE_ENV === 'production' &&
+      env.PADDLE_API_KEY &&
+      !env.PADDLE_API_KEY.startsWith('pdl_live_')
+    ) {
       ctx.addIssue({
         code: 'custom',
         path: ['PADDLE_API_KEY'],
         message: 'expected a live key (pdl_live_…)',
       });
     }
-    if (!env.RESEND_API_KEY) {
+    if (!env.RESEND_API_KEY && !(env.SMTP_USER && env.SMTP_PASS)) {
       ctx.addIssue({
         code: 'custom',
         path: ['RESEND_API_KEY'],
-        message: 'required in production (licence keys are delivered by email)',
+        message:
+          'RESEND_API_KEY or SMTP_USER + SMTP_PASS required in production (licence keys are emailed)',
       });
     }
     if (env.PADDLE_WEBHOOK_IP_ALLOWLIST === false) {

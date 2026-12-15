@@ -75,6 +75,8 @@ async function post(eventType: string, data: Record<string, unknown>) {
     notification_id: `ntf_dev_${randomUUID().replace(/-/g, '')}`,
     data,
   });
+  if (!env.PADDLE_WEBHOOK_SECRET)
+    throw new Error('PADDLE_WEBHOOK_SECRET is not set (free launch?)');
   const ts = Math.floor(Date.now() / 1000);
   const h1 = createHmac('sha256', env.PADDLE_WEBHOOK_SECRET)
     .update(`${String(ts)}:${body}`)

@@ -6,6 +6,7 @@ import { LicenseTokenSigner } from '@/domain/licensing/licenseToken';
 import { GoogleIdentityProvider } from '@/integrations/google/google.identity';
 import { LogMailer, type Mailer } from '@/integrations/mailer/mailer';
 import { ResendMailer } from '@/integrations/mailer/resend.mailer';
+import { createSmtpMailer } from '@/integrations/mailer/smtp.mailer';
 import { PaddleGateway } from '@/integrations/paddle/paddle.gateway';
 import { PaddleIpAllowlist, type IpAllowlist } from '@/integrations/paddle/paddle.ips';
 import { requireAdmin, requireSession, sessionCookieName } from '@/middleware/auth';
@@ -26,6 +27,7 @@ import { AuthService } from '@/modules/auth/auth.service';
 import type { IdentityProvider } from '@/modules/auth/identity.provider';
 import { BillingController } from '@/modules/billing/billing.controller';
 import type { BillingGateway, CatalogGateway } from '@/modules/billing/billing.gateway';
+import { BillingDisabledGateway } from '@/modules/billing/billingDisabled.gateway';
 import { BillingService } from '@/modules/billing/billing.service';
 import { EntitlementsService } from '@/modules/billing/entitlements.service';
 import { SubscriptionsService } from '@/modules/billing/subscriptions.service';
@@ -67,7 +69,8 @@ export function buildContainer(env: Env, infra: Infrastructure) {
 
   const audit = new AuditService(uow);
   const accounts = new AccountsService();
-  const entitlements = new EntitlementsService(policy, clock);
+  const freePlanKey = env.FREE_ACCESS_PLAN ?? null;
+  const entitlements = new EntitlementsService(policy, clock, freePlanKey);
   const appVersions = new AppVersionService(uow, audit);
   const licenses = new LicensesService(
     uow,
@@ -85,8 +88,11 @@ export function buildContainer(env: Env, infra: Infrastructure) {
     uow,
     gateway,
     audit,
-    { environment: env.PADDLE_ENV, clientToken: env.PADDLE_CLIENT_TOKEN },
+    env.PADDLE_CLIENT_TOKEN
+      ? { environment: env.PADDLE_ENV, clientToken: env.PADDLE_CLIENT_TOKEN }
+      : null,
     { maxDevices: env.LICENSE_MAX_DEVICES },
+    freePlanKey,
   );
   const coupons = new CouponsService(uow, gateway, audit, clock);
   const billing = new BillingService(uow, gateway, accounts, licenses, entitlements, hmac, log);
@@ -100,13 +106,28 @@ export function buildContainer(env: Env, infra: Infrastructure) {
     log,
     env.DOWNGRADE_APPLY_LEAD_MINUTES,
   );
-  const checkout = new CheckoutService(uow, gateway, catalog, coupons, entitlements, hmac);
-  const auth = new AuthService(uow, infra.identity, hmac, clock, {
-    sessionTtlDays: env.SESSION_TTL_DAYS,
-    sessionIdleDays: env.SESSION_IDLE_DAYS,
-    adminEmails: env.ADMIN_EMAILS,
-    websiteUrl: env.WEBSITE_URL,
-  });
+  const checkout = new CheckoutService(
+    uow,
+    gateway,
+    catalog,
+    coupons,
+    entitlements,
+    hmac,
+    freePlanKey !== null,
+  );
+  const auth = new AuthService(
+    uow,
+    infra.identity,
+    hmac,
+    clock,
+    {
+      sessionTtlDays: env.SESSION_TTL_DAYS,
+      sessionIdleDays: env.SESSION_IDLE_DAYS,
+      adminEmails: env.ADMIN_EMAILS,
+      websiteUrl: env.WEBSITE_URL,
+    },
+    licenses,
+  );
 
   const cookieName = sessionCookieName(secureCookies);
   return {
@@ -161,16 +182,26 @@ export function createInfrastructure(
   const log = createLogger(env.LOG_LEVEL, env.NODE_ENV === 'development');
   return {
     uow: new PrismaUnitOfWork(prisma),
-    gateway: new PaddleGateway(env.PADDLE_API_KEY, env.PADDLE_ENV, env.PADDLE_WEBHOOK_SECRET),
+    // Paddle when its keys are set (env.ts: all or none); off during a keyless free launch.
+    gateway:
+      env.PADDLE_API_KEY && env.PADDLE_WEBHOOK_SECRET
+        ? new PaddleGateway(env.PADDLE_API_KEY, env.PADDLE_ENV, env.PADDLE_WEBHOOK_SECRET)
+        : new BillingDisabledGateway(),
     identity: new GoogleIdentityProvider(
       env.GOOGLE_CLIENT_ID,
       env.GOOGLE_CLIENT_SECRET,
       underBase(env.API_URL, '/v1/auth/google/callback'),
     ),
-    // Resend when configured (always in production: env.ts enforces it); logs locally.
-    mailer: env.RESEND_API_KEY
-      ? new ResendMailer(env.RESEND_API_KEY, env.MAIL_FROM)
-      : new LogMailer(log),
+    // SMTP (e.g. Gmail) or Resend when configured (one is, in production: env.ts); logs locally.
+    mailer:
+      env.SMTP_USER && env.SMTP_PASS
+        ? createSmtpMailer(
+            { host: env.SMTP_HOST, port: env.SMTP_PORT, user: env.SMTP_USER, pass: env.SMTP_PASS },
+            env.MAIL_FROM,
+          )
+        : env.RESEND_API_KEY
+          ? new ResendMailer(env.RESEND_API_KEY, env.MAIL_FROM)
+          : new LogMailer(log),
     signer: new LicenseTokenSigner(
       env.LICENSE_SIGNING_PRIVATE_KEY,
       env.LICENSE_SIGNING_PUBLIC_KEY,

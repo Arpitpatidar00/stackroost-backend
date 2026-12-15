@@ -52,15 +52,16 @@ URLs.
 - 5 cron triggers per account (this uses 2).
 - Supabase free projects pause after a week without traffic, so staging may need a wake-up in the
   Supabase dashboard.
-- Resend free: 100 emails a day. Without a verified domain, it only delivers to your own address.
-  That's enough for staging, but customers need a domain.
+- Email goes through Gmail (SMTP, an app password): about 500 a day, sent as that Gmail address.
+  Port 587 only: Workers can't open Gmail's 465. Without SMTP secrets Resend is used: 100 a day on
+  the free plan, and without a verified domain it only delivers to your own address.
 
 ## Pipeline (`.github/workflows/deploy.yml`)
 
 1. A pull request runs CI: typecheck (Node build and Worker build), lint, format, unit tests,
    integration tests on Postgres, build, and a dependency audit.
-2. A push to `staging` or `main` runs CI, then **migrate** (`prisma migrate deploy`), then
-   **deploy** (Worker + secrets as one version), then a **smoke test** of `/health/ready`,
+2. A push to `staging` or `main` runs CI, then **migrate** (`prisma migrate deploy`) and
+   seed the plans (Pro, Max; only when missing), then **deploy** (Worker + secrets as one version), then a **smoke test** of `/health/ready`,
    `/v1/plans` and `/v1/app/version-policy`.
 3. Production runs in the GitHub `production` environment. Give it required reviewers so a merge to
    `main` waits for an approval.
@@ -91,21 +92,29 @@ and the direct `db.<ref>.supabase.co` host is IPv6-only.
 Create `staging` and `production`. Production: required reviewers, and deployment branches = `main`.
 Add these **environment secrets** to each, with values for that environment:
 
-| Secret                                                           | Notes                                                                                                                              |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                                                   | Session pooler URL, `?sslmode=require`. Used for migrations only (the Worker uses Hyperdrive)                                      |
-| `SESSION_SECRET`                                                 | `openssl rand -base64 48`; different per environment                                                                               |
-| `ADMIN_EMAILS`                                                   | Bootstrap admins (comma-separated)                                                                                                 |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                       | Redirect URI `<website>/api/v1/auth/google/callback`                                                                               |
-| `PADDLE_API_KEY`, `PADDLE_WEBHOOK_SECRET`, `PADDLE_CLIENT_TOKEN` | Sandbox for staging, live for production; webhook destination `<API Worker URL>/v1/webhooks/paddle`                                |
-| `LICENSE_SIGNING_PRIVATE_KEY`, `LICENSE_SIGNING_PUBLIC_KEY`      | `npm run keys:generate`. **A separate pair per environment.** The production public key must match `RELEASE_PUBLIC_KEY` in the app |
-| `LICENSE_SIGNING_KEY_ID`                                         | Optional, default `k1`                                                                                                             |
-| `RESEND_API_KEY`                                                 | Required (licence keys are emailed)                                                                                                |
+| Secret                                                           | Notes                                                                                                                                 |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                                   | Session pooler URL, `?sslmode=require`. Used for migrations only (the Worker uses Hyperdrive)                                         |
+| `SESSION_SECRET`                                                 | `openssl rand -base64 48`; different per environment                                                                                  |
+| `ADMIN_EMAILS`                                                   | Bootstrap admins (comma-separated)                                                                                                    |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                       | Redirect URI `<website>/api/v1/auth/google/callback`                                                                                  |
+| `PADDLE_API_KEY`, `PADDLE_WEBHOOK_SECRET`, `PADDLE_CLIENT_TOKEN` | Optional with `FREE_ACCESS_PLAN`. Sandbox for staging, live for production; webhook destination `<API Worker URL>/v1/webhooks/paddle` |
+| `LICENSE_SIGNING_PRIVATE_KEY`, `LICENSE_SIGNING_PUBLIC_KEY`      | `npm run keys:generate`. **A separate pair per environment.** The production public key must match `RELEASE_PUBLIC_KEY` in the app    |
+| `LICENSE_SIGNING_KEY_ID`                                         | Optional, default `k1`                                                                                                                |
+| `RESEND_API_KEY`                                                 | This or SMTP is required (licence keys are emailed)                                                                                   |
+| `SMTP_USER`, `SMTP_PASS`                                         | Gmail address and app password; used instead of Resend when set                                                                       |
 
 Optional environment **variables**: `CORS_EXTRA_ORIGINS`, `LICENSE_MAX_DEVICES`. Public values
 (URLs, Paddle environment, sender) are in `wrangler.jsonc`.
 
 A deploy with a missing secret fails before anything changes (`scripts/cloudflare-secrets.ts`).
+
+## Free launch
+
+`FREE_ACCESS_PLAN` in `wrangler.jsonc` (production: `max`) gives every account that plan without
+Paddle. The first sign-in issues the licence and emails the key. To start selling: add the three
+Paddle secrets, remove the variable and deploy. Free accounts then lose access as their app tokens
+expire (at most `LICENSE_TOKEN_TTL_DAYS`).
 
 ## Running the Worker locally
 

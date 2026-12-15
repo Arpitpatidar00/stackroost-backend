@@ -74,6 +74,16 @@ export class LicensesService {
     return license;
   }
 
+  /**
+   * Issues the licence (once, key emailed) if the account is entitled right now. Sign-in calls it,
+   * so during a free launch every account gets its licence on its first sign-in.
+   */
+  async issueIfEntitled(tx: Repositories, accountId: string, email: string): Promise<void> {
+    if (await this.entitlements.planFor(tx, accountId)) {
+      await this.ensureIssued(tx, accountId, email);
+    }
+  }
+
   /** App: bind a Mac to the license and return a signed, offline-verifiable token. */
   activate(licenseKey: string, device: DeviceInput): Promise<IssuedToken> {
     const key = normalizeLicenseKey(licenseKey);

@@ -55,7 +55,8 @@ export function isEntitling(sub: SubscriptionFacts, policy: EntitlementPolicy, n
 
 /**
  * The highest-ranked plan any of the account's subscriptions grants right
- * now, or null: no subscription → nothing unlocked (no free tier).
+ * now, or null: no subscription → nothing unlocked (no free tier; a free
+ * launch is layered on top with `withFreeAccess`).
  */
 export function resolvePlan(
   subs: readonly SubscriptionFacts[],
@@ -75,4 +76,17 @@ export function resolvePlan(
     if (sub.graceUntil && now < sub.graceUntil) consider(sub.graceFromPriceId);
   }
   return best;
+}
+
+/**
+ * During a free launch every account has the free plan; a subscription to a higher-ranked plan
+ * still wins. `free` null = no free launch: the paid plan (or nothing) as before.
+ */
+export function withFreeAccess(
+  paid: CatalogPlan | null,
+  free: CatalogPlan | null,
+): CatalogPlan | null {
+  if (!free) return paid;
+  if (!paid) return free;
+  return free.rank > paid.rank ? free : paid;
 }

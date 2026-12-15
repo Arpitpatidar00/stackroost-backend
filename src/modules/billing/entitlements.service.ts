@@ -1,6 +1,7 @@
 import type { Repositories } from '@/db/unitOfWork';
 import {
   resolvePlan,
+  withFreeAccess,
   type CatalogPlan,
   type EntitlementPolicy,
 } from '@/domain/entitlements/entitlements';
@@ -19,12 +20,14 @@ export const toCatalogPlan = (p: Plan): CatalogPlan => ({
 /**
  * "What can this account use right now?" — from the synced subscription mirror
  * and the admin-managed catalogue. Deactivating a plan stops new sales only;
- * existing subscribers keep what they pay for.
+ * existing subscribers keep what they pay for. During a free launch
+ * (`freePlanKey`, env FREE_ACCESS_PLAN) every account also has that plan.
  */
 export class EntitlementsService {
   constructor(
     private readonly policy: EntitlementPolicy,
     private readonly clock: Clock,
+    private readonly freePlanKey: string | null = null,
   ) {}
 
   async planFor(repos: Repositories, accountId: string): Promise<CatalogPlan | null> {
@@ -37,6 +40,14 @@ export class EntitlementsService {
       const price = await repos.catalog.findPriceByPaddleId(priceId);
       if (price) plans.set(priceId, toCatalogPlan(price.plan));
     }
-    return resolvePlan(subs, (id) => plans.get(id) ?? null, this.policy, this.clock.now());
+    const paid = resolvePlan(subs, (id) => plans.get(id) ?? null, this.policy, this.clock.now());
+    return withFreeAccess(paid, await this.freePlan(repos));
+  }
+
+  /** The plan every account has during a free launch, or null (no launch, or no such plan). */
+  async freePlan(repos: Repositories): Promise<CatalogPlan | null> {
+    if (!this.freePlanKey) return null;
+    const plan = await repos.catalog.findPlanByKey(this.freePlanKey);
+    return plan && toCatalogPlan(plan);
   }
 }

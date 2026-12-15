@@ -21,7 +21,9 @@ build that page. `GET /v1/auth/me` → `{ account: { id, email, role } }` or 401
 ### 2. Pricing page
 
 `GET /v1/plans` →
-`{ plans: [{ key, name, description, rank, modules, features, prices: [{ priceId, interval, amountMinor, currency }] }], checkout: { environment, clientToken } }`.
+`{ plans: [{ key, name, description, rank, modules, features, prices: [{ priceId, interval, amountMinor, currency }] }], checkout: { environment, clientToken } | null, freeAccess: { plan } | null }`.
+During a free launch `freeAccess` names the plan everyone has: offer sign-in instead of checkout
+(`checkout` is null when Paddle is off, and `/v1/billing/checkout` answers 409 `FREE_ACCESS`).
 Show modules per plan; everything is locked without a subscription.
 
 ### 3. Subscribe (with an optional coupon)

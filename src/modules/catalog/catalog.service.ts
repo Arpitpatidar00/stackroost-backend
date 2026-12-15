@@ -40,16 +40,23 @@ export class CatalogService {
     private readonly uow: UnitOfWork,
     private readonly gateway: CatalogGateway,
     private readonly audit: AuditService,
-    private readonly checkout: CheckoutConfig,
+    /** Null while Paddle is off (a free launch without Paddle keys). */
+    private readonly checkout: CheckoutConfig | null,
     private readonly license: LicenseTerms,
+    /** The plan everyone has during a free launch (env FREE_ACCESS_PLAN), or null. */
+    private readonly freePlanKey: string | null = null,
   ) {}
 
   async publicCatalogue() {
     const plans = await this.uow.repos.catalog.listPlans({ activeOnly: true });
+    const free = plans.find((p) => p.key === this.freePlanKey) ?? null;
     return {
-      plans: plans.filter((p) => p.prices.length > 0).map(publicPlan),
+      // Plans on sale, plus the free plan (it has no prices while Paddle is off).
+      plans: plans.filter((p) => p.prices.length > 0 || p === free).map(publicPlan),
       // Paddle.js on the website initialises with these (the client token is public by design).
       checkout: this.checkout,
+      // A free launch: the website offers sign-in instead of checkout.
+      freeAccess: free && { plan: free.key },
       license: this.license,
     };
   }

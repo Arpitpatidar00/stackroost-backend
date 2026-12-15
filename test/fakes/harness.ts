@@ -48,7 +48,13 @@ export class TestClock implements Clock {
  * `rateLimitStore` for the Postgres limiter.
  */
 export function createHarness(
-  opts: { webhookIps?: IpAllowlist; uow?: UnitOfWork; rateLimitStore?: StoreFactory } = {},
+  opts: {
+    webhookIps?: IpAllowlist;
+    uow?: UnitOfWork;
+    rateLimitStore?: StoreFactory;
+    /** Extra env, e.g. `{ FREE_ACCESS_PLAN: 'max' }` for a free launch. */
+    env?: Record<string, string>;
+  } = {},
 ) {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const env = loadEnv({
@@ -66,6 +72,7 @@ export function createHarness(
     LICENSE_SIGNING_PRIVATE_KEY: privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
     LICENSE_SIGNING_PUBLIC_KEY: publicKey.export({ format: 'pem', type: 'spki' }).toString(),
     LICENSE_MAX_DEVICES: '2',
+    ...opts.env,
   });
   const clock = new TestClock();
   const uow = new MemoryUnitOfWork(() => clock.now());

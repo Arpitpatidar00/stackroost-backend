@@ -5,6 +5,7 @@ import { addDays, type Clock } from '@/shared/clock';
 import { pkceChallenge, type Signer } from '@/shared/crypto/signed';
 import { randomToken, safeEqual, sha256 } from '@/shared/crypto/tokens';
 import { AppError } from '@/shared/errors/AppError';
+import type { LicensesService } from '@/modules/licenses/licenses.service';
 import type { IdentityProvider } from './identity.provider';
 
 export interface AuthConfig {
@@ -73,6 +74,7 @@ export class AuthService {
     private readonly signer: Signer,
     private readonly clock: Clock,
     private readonly config: AuthConfig,
+    private readonly licenses: Pick<LicensesService, 'issueIfEntitled'>,
   ) {}
 
   /** Step 1: where to send the browser, plus the signed state cookie binding this browser. */
@@ -132,6 +134,7 @@ export class AuthService {
         promoteToAdmin: this.config.adminEmails.includes(identity.email),
         now,
       });
+      await this.licenses.issueIfEntitled(tx, account.id, account.email);
       return {
         ...(await this.openSession(tx, account.id, now)),
         returnTo: flow.returnTo,
@@ -192,6 +195,7 @@ export class AuthService {
         promoteToAdmin: this.config.adminEmails.includes(link.email),
         now,
       });
+      await this.licenses.issueIfEntitled(tx, account.id, account.email);
       return {
         ...(await this.openSession(tx, account.id, now)),
         returnTo: link.returnTo,

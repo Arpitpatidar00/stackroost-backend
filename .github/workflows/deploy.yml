@@ -56,6 +56,12 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
 
+      # Idempotent: creates Pro and Max when missing, never changes existing ones.
+      - name: Seed plans
+        run: npx tsx scripts/seed-plans.ts
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
       - name: Prepare secrets
         run: npx tsx scripts/cloudflare-secrets.ts "$RUNNER_TEMP/secrets.json"
         env:
@@ -70,6 +76,8 @@ jobs:
           LICENSE_SIGNING_PUBLIC_KEY: ${{ secrets.LICENSE_SIGNING_PUBLIC_KEY }}
           LICENSE_SIGNING_KEY_ID: ${{ secrets.LICENSE_SIGNING_KEY_ID }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
           CORS_EXTRA_ORIGINS: ${{ vars.CORS_EXTRA_ORIGINS }}
           LICENSE_MAX_DEVICES: ${{ vars.LICENSE_MAX_DEVICES }}
 
