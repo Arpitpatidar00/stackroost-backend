@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ADMIN_EMAIL, asWebhook, createHarness, events, PRICES, WEBSITE } from './fakes/harness';
 import { FEATURE_IDS, MODULE_IDS } from '@/domain/catalog/modules';
 
@@ -75,6 +75,25 @@ describe('Google sign-in over HTTP', () => {
       .expect(302);
     expect(res.headers.location).toBe(`${WEBSITE}/login?error=failed`);
     expect(JSON.stringify(res.headers['set-cookie'] ?? [])).not.toContain('sr_session=');
+  });
+
+  it('a failed Google sign-in logs why, without the code, and tells the browser nothing', async () => {
+    const warn = vi.spyOn(h.container.infra.log, 'warn');
+    const start = await request(h.app).get('/v1/auth/google').expect(302);
+    const state = new URL(start.headers.location!).searchParams.get('state');
+    const res = await request(h.app)
+      .get('/v1/auth/google/callback')
+      .set('Cookie', [start.headers['set-cookie']].flat().join('; '))
+      .query({ code: 'refused-by-google', state })
+      .expect(302);
+    expect(res.headers.location).toBe(`${WEBSITE}/login?error=failed`);
+
+    const logged = warn.mock.calls.find(([, message]) => message === 'google sign-in failed');
+    const { err } = logged?.[0] as { err: Error };
+    expect((err.cause as Error).message).toBe('invalid code');
+    expect(`${String(err.stack)}${String((err.cause as Error).stack)}`).not.toContain(
+      'refused-by-google',
+    );
   });
 
   it('user cancelling on Google returns to the login page', async () => {

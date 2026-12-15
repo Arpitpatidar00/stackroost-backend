@@ -151,7 +151,7 @@ export function buildContainer(env: Env, infra: Infrastructure) {
       admin: requireAdmin(clock, env.ADMIN_RECENT_AUTH_HOURS),
     },
     controllers: {
-      auth: new AuthController(auth, env.WEBSITE_URL, cookieName, secureCookies),
+      auth: new AuthController(auth, env.WEBSITE_URL, cookieName, secureCookies, infra.log),
       account: new AccountController(account),
       billing: new BillingController(billing, checkout, subscriptions),
       licenses: new LicensesController(licenses),
